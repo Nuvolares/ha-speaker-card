@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 — 2026-12-03
+
+- Built around Music Assistant:
+  - **Library** section: playlists, albums, artists, tracks and radio, with a filter, a favorites-only toggle, sorting and paging.
+  - **Search** section: all your music services at once.
+  - Album, playlist and artist pages with Play / Shuffle and the track list.
+  - Queue menu (⋮): Play now, Play next, Add to queue, Replace queue, Start radio.
+  - Favorites show everything marked ♥ in Music Assistant, grouped by type.
+  - "Up next" under the title in the player.
+  - ⇄ in Speakers moves the music to another speaker (queue transfer).
+- Music Assistant is found automatically and becomes the default integration. A Sonos/Echo entity is hidden when Music Assistant has a speaker with the same name (`dedupe: false` to keep both).
+- Default tabs with Music Assistant: Player, Favorites, Library, Search, Speakers, Volumes.
+- Own favorites can carry a `music_assistant:` payload with a `uri`.
+- Fix: text colour now comes from the theme inside the card; lists no longer squash their headers when `max_height` is set.
+
 ## 0.1.0 — 2026-12-03
 
 - First version: player (large and compact), speakers with grouping, favorites (Sonos + your own per-integration favorites), media browser, volumes.

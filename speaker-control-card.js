@@ -1,16 +1,17 @@
 /*
  * Speaker Control Card
- * One card for every speaker in Home Assistant: Sonos, Echo devices (alexa_media),
- * Music Assistant, Cast and anything else that is a media_player.
+ * One card for every speaker in Home Assistant: Music Assistant, Sonos, Echo devices
+ * (alexa_media), Cast and anything else that is a media_player.
  * Split it into several cards on a dashboard (a big player, a favorites strip,
- * a speaker list...). Cards with the same `sync_group` share the selected speaker.
- * It only uses Home Assistant's standard media_player services and the
- * media_player/browse_media websocket command.
+ * a library, search...). Cards with the same `sync_group` share the selected speaker.
+ * It uses Home Assistant's media_player services, media_player/browse_media, and
+ * the music_assistant.* actions (play_media, search, get_library, get_queue, transfer_queue).
  */
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
+const MA = "music_assistant";
 
 /** MediaPlayerEntityFeature bits. */
 export const F = {
@@ -32,25 +33,34 @@ export const F = {
   GROUPING: 524288,
 };
 
-export const SECTIONS = ["player", "speakers", "favorites", "browse", "volumes"];
-export const DEFAULT_PLATFORMS = ["sonos", "alexa_media"];
+export const SECTIONS = ["player", "speakers", "favorites", "library", "search", "browse", "volumes"];
+export const DEFAULT_PLATFORMS = [MA, "sonos", "alexa_media"];
+const DEFAULT_SECTIONS = ["player", "speakers", "favorites", "browse", "volumes"];
+const DEFAULT_SECTIONS_MA = ["player", "favorites", "library", "search", "speakers", "volumes"];
 
-const SECTION_LABEL = { player: "Player", speakers: "Speakers", favorites: "Favorites", browse: "Browse", volumes: "Volumes" };
+const SECTION_LABEL = {
+  player: "Player",
+  speakers: "Speakers",
+  favorites: "Favorites",
+  library: "Library",
+  search: "Search",
+  browse: "Browse",
+  volumes: "Volumes",
+};
 const SECTION_ICON = {
   player: "mdi:play-circle-outline",
   speakers: "mdi:speaker-multiple",
   favorites: "mdi:star-outline",
+  library: "mdi:bookshelf",
+  search: "mdi:magnify",
   browse: "mdi:folder-music-outline",
   volumes: "mdi:tune-vertical",
 };
 const PLATFORM_ICON = {
   sonos: "mdi:speaker",
   alexa_media: "mdi:amazon-alexa",
-  music_assistant: "mdi:music-circle-outline",
+  music_assistant: "mdi:speaker-wireless",
   cast: "mdi:cast-audio",
-  squeezebox: "mdi:speaker",
-  linkplay: "mdi:speaker",
-  heos: "mdi:speaker",
 };
 const STATE_LABEL = {
   playing: "Playing",
@@ -71,12 +81,33 @@ const CLASS_ICON = {
   podcast: "mdi:podcast",
   episode: "mdi:podcast",
   channel: "mdi:radio",
+  radio: "mdi:radio",
+  audiobook: "mdi:book-music",
   genre: "mdi:tag-music",
   composer: "mdi:account-music",
   app: "mdi:apps",
   music: "mdi:music",
   directory: "mdi:folder-music",
+  folder: "mdi:folder-music",
 };
+/** Music Assistant media types: label for headings and tabs. */
+export const MA_TYPES = {
+  playlist: "Playlists",
+  album: "Albums",
+  artist: "Artists",
+  track: "Tracks",
+  radio: "Radio",
+  podcast: "Podcasts",
+  audiobook: "Audiobooks",
+};
+const MA_EXPANDABLE = new Set(["playlist", "album", "artist", "podcast", "audiobook"]);
+const MA_ORDER = [
+  ["name", "A–Z"],
+  ["timestamp_added_desc", "Recently added"],
+  ["last_played_desc", "Recently played"],
+  ["play_count_desc", "Most played"],
+];
+const PAGE = 60;
 
 /* ------------------------------------------------------------------ */
 /* Pure helpers (unit tested)                                         */
@@ -88,6 +119,17 @@ export function esc(s) {
 
 export function supports(st, flag) {
   return ((st?.attributes?.supported_features ?? 0) & flag) === flag;
+}
+
+const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * Music Assistant creates its own entity for each speaker it plays on. Drop the
+ * original Sonos/Echo/... entity when a Music Assistant one has the same name.
+ */
+export function dedupePlayers(list) {
+  const ma = new Set(list.filter((p) => p.platform === MA).map((p) => norm(p.name)));
+  return list.filter((p) => p.platform === MA || !ma.has(norm(p.name)));
 }
 
 /** The media_player entities this card manages, as [{id, name, platform}]. */
@@ -109,10 +151,13 @@ export function discoverPlayers(hass, config = {}) {
       .filter((e) => e?.entity_id?.startsWith("media_player.") && platforms.includes(e.platform) && !e.hidden)
       .map((e) => e.entity_id);
   }
-  const list = [...new Set(ids)]
+  let list = [...new Set(ids)]
     .filter((id) => states[id] && !exclude.has(id))
     .map((id) => ({ id, name: names[id] || states[id].attributes?.friendly_name || id, platform: reg[id]?.platform || "" }));
-  if (!explicit.length) list.sort((a, b) => a.name.localeCompare(b.name));
+  if (!explicit.length) {
+    if (config.dedupe !== false) list = dedupePlayers(list);
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  }
   return list;
 }
 
@@ -177,26 +222,69 @@ export function groupVolumePlan(levels, target) {
 }
 
 /**
- * What to send to media_player.play_media for a custom favorite on a speaker of `platform`.
- * A favorite can carry one payload per platform (`sonos:`, `alexa_media:`, ...), an `any:`
- * payload, or media_content_id/media_content_type at the top level (all speakers, or
- * only `platforms:` if given). Payloads accept id/type as short names.
+ * What to play for a custom favorite on a speaker of `platform`.
+ * A favorite can carry one payload per platform (`music_assistant:`, `sonos:`, `alexa_media:`...),
+ * an `any:` payload, or media_content_id/media_content_type (or `uri`) at the top level.
+ * Music Assistant payloads use `uri` (or media_id) and return {kind: "ma", ...}.
  */
 export function favoritePayload(item, platform) {
   if (!item || typeof item !== "object") return null;
   let raw = platform && item[platform];
   if (!raw) raw = item.any;
-  if (!raw && (item.media_content_id != null || item.id != null)) {
+  if (!raw && (item.media_content_id != null || item.id != null || item.uri != null)) {
     if (Array.isArray(item.platforms) && !item.platforms.includes(platform)) return null;
     raw = item;
   }
   if (!raw || typeof raw !== "object") return null;
+  const uri = raw.uri ?? raw.media_id;
+  if (uri != null) {
+    if (platform !== MA) return null;
+    const out = { kind: "ma", media_id: String(uri) };
+    if (raw.media_type) out.media_type = String(raw.media_type);
+    if (raw.enqueue) out.enqueue = raw.enqueue;
+    if (raw.radio_mode) out.radio_mode = true;
+    return out;
+  }
   const id = raw.media_content_id ?? raw.id;
   const type = raw.media_content_type ?? raw.type;
   if (id == null || !type) return null;
   const out = { media_content_id: String(id), media_content_type: String(type) };
   if (raw.enqueue) out.enqueue = raw.enqueue;
   return out;
+}
+
+/** "Artist A, Artist B" from a Music Assistant item. */
+export function maArtists(x) {
+  const a = x?.artists;
+  if (Array.isArray(a)) return a.map((y) => (typeof y === "string" ? y : y?.name)).filter(Boolean).join(", ");
+  return typeof x?.artist === "string" ? x.artist : "";
+}
+
+/** Card item from a Music Assistant library/search result. */
+export function fromMa(x) {
+  const type = x.media_type || "track";
+  const sub = [maArtists(x), type === "track" && x.album?.name ? x.album.name : ""].filter(Boolean).join(" · ") || (x.owner ? String(x.owner) : "");
+  return {
+    name: x.name + (x.version ? ` (${x.version})` : ""),
+    sub,
+    image: typeof x.image === "string" ? x.image : x.image?.path || "",
+    icon: CLASS_ICON[type] || "mdi:music",
+    type,
+    canPlay: true,
+    canExpand: MA_EXPANDABLE.has(type),
+    round: type === "artist",
+    payload: { kind: "ma", media_id: x.uri, media_type: type },
+    browse: { media_content_id: x.uri, media_content_type: type },
+  };
+}
+
+/** "Title · Artist" of the next queue item from a music_assistant.get_queue response entry. */
+export function upNext(q) {
+  const n = q?.next_item;
+  if (!n) return "";
+  const m = n.media_item;
+  if (m?.name) return [m.name, maArtists(m)].filter(Boolean).join(" · ");
+  return n.name || "";
 }
 
 /** Dominant, reasonably saturated colour of an RGBA pixel array, as [r,g,b], or null. */
@@ -311,7 +399,7 @@ const CSS = `
   display: block;
   height: 100%;
 }
-ha-card { position: relative; overflow: hidden; height: 100%; display: flex; flex-direction: column; }
+ha-card { position: relative; overflow: hidden; height: 100%; display: flex; flex-direction: column; color: var(--primary-text-color); }
 .bg { position: absolute; inset: -25%; background-size: cover; background-position: center; filter: blur(50px) saturate(1.6);
   opacity: 0; transition: opacity .7s ease; pointer-events: none; }
 .bg.on { opacity: .6; }
@@ -321,7 +409,7 @@ ha-card { position: relative; overflow: hidden; height: 100%; display: flex; fle
 .root { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .ver { position: absolute; right: 10px; bottom: 3px; font-size: .6rem; opacity: .35; z-index: 2; pointer-events: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-button:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px; }
+button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib { width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none;
   color: var(--primary-text-color); transition: background .15s, transform .1s, color .2s; }
@@ -332,6 +420,7 @@ button:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px;
 .ib.sm ha-icon { --mdc-icon-size: 20px; }
 .title { padding: 14px 18px 0; font-size: 1.05rem; font-weight: 600; }
 .sec { display: flex; flex-direction: column; min-height: 0; }
+.sec > * { flex-shrink: 0; }
 .scroll { overflow-y: auto; overscroll-behavior: contain; }
 
 /* who / badge */
@@ -353,6 +442,8 @@ button:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px;
 .meta { text-align: center; width: 100%; min-width: 0; }
 .meta .t { font-size: 1.3rem; font-weight: 650; line-height: 1.3; letter-spacing: -.01em; }
 .meta .a { color: var(--sc-muted); margin-top: 3px; font-size: .95rem; }
+.upnext { font-size: .78rem; color: var(--sc-muted); margin-top: 6px; display: flex; justify-content: center; gap: 4px; }
+.upnext b { font-weight: 600; color: var(--primary-text-color); opacity: .8; flex: none; }
 .prog { width: 100%; }
 .bar { height: 6px; border-radius: 3px; background: var(--sc-track); position: relative; }
 .bar.seek { cursor: pointer; }
@@ -372,8 +463,8 @@ button:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px;
 .vol .pct { width: 3.2ch; text-align: right; font-size: .8rem; color: var(--sc-muted); font-variant-numeric: tabular-nums; flex: none; }
 .vol .nm { width: 30%; max-width: 140px; font-size: .85rem; flex: none; }
 .members { width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-radius: 14px; background: var(--sc-soft); box-sizing: border-box; }
-.srcsel { align-self: stretch; font: inherit; font-size: .85rem; color: var(--primary-text-color); background: var(--sc-soft);
-  border: 0; border-radius: 10px; padding: 8px 10px; }
+.srcsel, .sel { font: inherit; font-size: .85rem; color: var(--primary-text-color); background: var(--sc-soft); border: 0; border-radius: 10px; padding: 8px 10px; }
+.srcsel { align-self: stretch; }
 
 /* compact player and header */
 .player.compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px; }
@@ -382,6 +473,7 @@ button:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px;
 .player.compact .meta { flex: 1; text-align: left; }
 .player.compact .meta .t { font-size: 1rem; }
 .player.compact .meta .a { font-size: .82rem; }
+.player.compact .upnext { justify-content: flex-start; }
 .player.compact .who { padding: 2px 8px 2px 6px; font-size: .76rem; margin-bottom: 4px; }
 .player.compact .ctl { gap: 0; }
 .player.compact .play { width: 44px; height: 44px; box-shadow: none; }
@@ -409,6 +501,8 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .shead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 4px; font-weight: 600; font-size: .95rem; }
 .act { font-size: .8rem; font-weight: 500; color: var(--sc-accent); padding: 5px 9px; border-radius: 8px; }
 .act:hover { background: var(--sc-soft); }
+.note { margin: 8px 16px 0; padding: 10px 12px; border-radius: 12px; background: var(--sc-soft); font-size: .82rem; color: var(--sc-muted); display: flex; gap: 8px; align-items: center; }
+.note ha-icon { --mdc-icon-size: 18px; flex: none; }
 
 /* speakers */
 .list { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 10px; }
@@ -417,6 +511,7 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .spk.sel { background: color-mix(in srgb, var(--sc-accent) 15%, transparent); }
 .thumb { width: 46px; height: 46px; border-radius: 11px; overflow: hidden; flex: none; position: relative; background: var(--sc-soft);
   display: flex; align-items: center; justify-content: center; }
+.thumb.round { border-radius: 50%; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .thumb ha-icon { --mdc-icon-size: 24px; color: var(--sc-muted); }
 .eq { position: absolute; right: 3px; bottom: 3px; display: flex; gap: 2px; align-items: flex-end; height: 11px; padding: 2px 3px; background: rgba(0,0,0,.5); border-radius: 4px; }
@@ -429,7 +524,8 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .plus { color: var(--sc-muted); font-weight: 400; }
 .info .s { font-size: .8rem; color: var(--sc-muted); margin-top: 1px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px 10px 66px; }
-.chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--sc-line); font-size: .82rem; display: inline-flex; gap: 6px; align-items: center; transition: background .15s, color .15s; }
+.chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--sc-line); font-size: .82rem; display: inline-flex; gap: 6px; align-items: center;
+  transition: background .15s, color .15s; white-space: nowrap; flex: none; }
 .chip ha-icon { --mdc-icon-size: 16px; }
 .chip.on { background: var(--sc-accent); color: var(--sc-on-accent); border-color: transparent; }
 .chip.fixed { opacity: .75; cursor: default; }
@@ -439,35 +535,82 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .vols { display: flex; flex-direction: column; gap: 2px; padding: 4px 16px 12px; }
 .vols .vol.master .nm { font-weight: 600; }
 
-/* tiles */
+/* tiles and rows */
 .grid { display: grid; gap: 14px 12px; padding: 8px 16px 16px; }
-.grid.row { grid-auto-flow: column; grid-auto-columns: var(--sc-tile, 104px); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.grid.row { grid-auto-flow: column; grid-auto-columns: var(--sc-tile, 104px); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding-bottom: 12px; }
 .grid.row::-webkit-scrollbar { display: none; }
 .grid.row .tile { scroll-snap-align: start; }
-.tile { display: flex; flex-direction: column; gap: 7px; text-align: left; min-width: 0; }
+.tile { display: flex; flex-direction: column; gap: 7px; text-align: left; min-width: 0; cursor: pointer; }
 .cover { aspect-ratio: 1; border-radius: 13px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center;
   background: color-mix(in srgb, var(--sc-accent) 16%, var(--sc-bg)); box-shadow: 0 2px 8px rgba(0,0,0,.14); transition: transform .18s, box-shadow .18s; }
+.tile.round .cover { border-radius: 50%; }
 .tile:hover .cover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0,0,0,.22); }
 .tile:active .cover { transform: scale(.97); }
 .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cover > ha-icon { --mdc-icon-size: 36px; color: var(--sc-accent); opacity: .75; }
-.cover .pl { position: absolute; right: 6px; bottom: 6px; width: 32px; height: 32px; border-radius: 50%; background: var(--sc-accent); color: var(--sc-on-accent);
+.pl { position: absolute; right: 6px; bottom: 6px; width: 34px; height: 34px; border-radius: 50%; background: var(--sc-accent); color: var(--sc-on-accent);
   display: flex; align-items: center; justify-content: center; opacity: 0; transform: translateY(4px); transition: opacity .15s, transform .15s;
   box-shadow: 0 3px 10px rgba(0,0,0,.3); }
-.cover .pl ha-icon { --mdc-icon-size: 20px; }
-.tile:hover .pl, .tile:focus-visible .pl, .pl.always { opacity: 1; transform: none; }
+.tile.round .pl { right: 2px; bottom: 2px; }
+.pl ha-icon { --mdc-icon-size: 20px; }
+.tile:hover .pl, .tile:focus-visible .pl { opacity: 1; transform: none; }
+@media (hover: none) { .pl.touch { opacity: 1; transform: none; } }
 .tn { font-size: .8rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.fh { padding: 10px 16px 0; font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--sc-muted); font-weight: 600; }
+.tile.round .tn { text-align: center; }
+.ts { font-size: .72rem; color: var(--sc-muted); margin-top: -4px; }
+.tile.round .ts { text-align: center; }
+.fh { padding: 10px 16px 0; font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--sc-muted); font-weight: 600;
+  display: flex; justify-content: space-between; align-items: center; }
 .crumb { display: flex; align-items: center; gap: 4px; padding: 8px 10px 0; min-height: 40px; }
 .crumb .ct { font-weight: 600; font-size: .95rem; flex: 1; min-width: 0; }
 .blist { display: flex; flex-direction: column; padding: 4px 8px 12px; }
-.bitem { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 12px; text-align: left; width: 100%; }
+.bitem { display: flex; align-items: center; gap: 12px; padding: 6px 4px 6px 8px; border-radius: 12px; text-align: left; width: 100%; box-sizing: border-box; cursor: pointer; }
 .bitem:hover { background: var(--sc-soft); }
-.bitem .thumb { width: 40px; height: 40px; border-radius: 8px; }
+.bitem .thumb { width: 42px; height: 42px; border-radius: 8px; }
+.bitem .thumb.round { border-radius: 50%; }
+.bitem > ha-icon { opacity: .5; flex: none; }
+.more { display: flex; justify-content: center; padding: 0 16px 16px; }
+.more .act { border: 1px solid var(--sc-line); padding: 8px 16px; border-radius: 999px; }
+
+/* library / search controls */
+.tabsrow { display: flex; gap: 6px; padding: 12px 16px 4px; overflow-x: auto; scrollbar-width: none; }
+.tabsrow::-webkit-scrollbar { display: none; }
+.tools { display: flex; gap: 8px; padding: 8px 16px 0; align-items: center; }
+.field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: var(--sc-soft); border-radius: 12px; padding: 0 12px; height: 40px; }
+.field ha-icon { --mdc-icon-size: 20px; color: var(--sc-muted); flex: none; }
+.field input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: .92rem; color: var(--primary-text-color); height: 100%; }
+.field input::placeholder { color: var(--sc-muted); }
+.field input::-webkit-search-cancel-button { display: none; }
+.field .ib { margin-right: -8px; }
+.tools .ib.on { background: color-mix(in srgb, var(--sc-accent) 15%, transparent); }
+
+/* detail overlay */
+.dhead { display: flex; gap: 14px; padding: 4px 16px 8px; align-items: flex-end; }
+.dhead .dcover { width: 112px; height: 112px; border-radius: 14px; overflow: hidden; flex: none; box-shadow: 0 8px 22px rgba(0,0,0,.25);
+  background: color-mix(in srgb, var(--sc-accent) 16%, var(--sc-bg)); display: flex; align-items: center; justify-content: center; }
+.dhead .dcover.round { border-radius: 50%; }
+.dhead .dcover img { width: 100%; height: 100%; object-fit: cover; }
+.dhead .dcover ha-icon { --mdc-icon-size: 44px; color: var(--sc-accent); }
+.dhead .dt { font-size: 1.15rem; font-weight: 650; line-height: 1.25; }
+.dhead .ds { color: var(--sc-muted); font-size: .85rem; margin-top: 2px; }
+.dbtns { display: flex; gap: 8px; padding: 4px 16px 6px; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 999px; font-weight: 600; font-size: .85rem; background: var(--sc-soft); }
+.pill.main { background: var(--sc-accent); color: var(--sc-on-accent); }
+.pill ha-icon { --mdc-icon-size: 18px; }
+
+/* menu sheet */
+.scrim { position: absolute; inset: 0; z-index: 8; background: rgba(0,0,0,.35); display: flex; align-items: flex-end; animation: fade .15s ease; }
+@keyframes fade { from { opacity: 0; } }
+.sheet { width: 100%; background: var(--sc-bg); border-radius: 18px 18px 0 0; padding: 8px 8px 12px; box-shadow: 0 -8px 30px rgba(0,0,0,.25); animation: rise .18s ease; }
+.sheet .sh { padding: 10px 12px 8px; display: flex; gap: 12px; align-items: center; border-bottom: 1px solid var(--sc-line); margin-bottom: 4px; }
+.sheet .opt { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 14px; border-radius: 12px; text-align: left; font-size: .92rem; }
+.sheet .opt:hover { background: var(--sc-soft); }
+.sheet .opt ha-icon { --mdc-icon-size: 22px; color: var(--sc-muted); }
 
 /* misc */
 .tabs { display: flex; border-top: 1px solid var(--sc-line); padding: 4px 6px 6px; margin-top: auto; position: relative; z-index: 1; }
-.tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 2px; border-radius: 10px; font-size: .66rem; color: var(--sc-muted); transition: color .2s; }
+.tab { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 2px; border-radius: 10px; font-size: .64rem; color: var(--sc-muted); transition: color .2s; }
+.tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab ha-icon { --mdc-icon-size: 22px; }
 .tab.on { color: var(--sc-accent); font-weight: 600; }
 .overlay { position: absolute; inset: 0; z-index: 5; background: var(--sc-bg); display: flex; flex-direction: column; overflow-y: auto; animation: rise .18s ease; }
@@ -477,7 +620,7 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .empty code { font-size: .8rem; }
 .spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--sc-track); border-top-color: var(--sc-accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.toast { position: absolute; left: 12px; right: 12px; bottom: 64px; z-index: 6; padding: 10px 14px; border-radius: 12px; font-size: .85rem;
+.toast { position: absolute; left: 12px; right: 12px; bottom: 64px; z-index: 9; padding: 10px 14px; border-radius: 12px; font-size: .85rem;
   background: var(--primary-text-color); color: var(--sc-bg); box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .18s ease; }
 .toast.err { background: var(--error-color, #db4437); color: #fff; }
 `;
@@ -498,11 +641,17 @@ class SpeakerControlCard extends Base {
     this._showMembers = false;
     this._fav = new Map();
     this._br = null;
+    this._lib = { type: null, order: "name", favorite: false, q: "", key: "", items: [], done: false, loading: false, error: null };
+    this._search = { q: "", type: "all", res: null, loading: false, seq: 0, error: null };
+    this._detail = [];
+    this._menu = null;
+    this._queue = { key: "", next: "" };
+    this._items = [];
     this._signed = new Map();
     this._accent = new Map();
     this._hold = null;
     this._dragging = null;
-    this._volTimers = new Map();
+    this._timers = new Map();
     this._toast = null;
     this._raf = 0;
     this._onBus = (e) => {
@@ -520,7 +669,7 @@ class SpeakerControlCard extends Base {
   }
 
   static getStubConfig() {
-    return { sections: ["player", "speakers", "favorites", "browse", "volumes"] };
+    return {};
   }
 
   static getConfigElement() {
@@ -529,8 +678,11 @@ class SpeakerControlCard extends Base {
 
   setConfig(config) {
     if (!config) throw new Error("Invalid configuration");
-    const sections = (config.sections?.length ? config.sections : SECTIONS).filter((s) => SECTIONS.includes(s));
-    if (!sections.length) throw new Error(`'sections' must list some of: ${SECTIONS.join(", ")}`);
+    let sections = null;
+    if (config.sections?.length) {
+      sections = config.sections.filter((s) => SECTIONS.includes(s));
+      if (!sections.length) throw new Error(`'sections' must list some of: ${SECTIONS.join(", ")}`);
+    }
     if (config.favorites != null && !Array.isArray(config.favorites)) throw new Error("'favorites' must be a list");
     this._config = {
       layout: "tabs",
@@ -544,7 +696,6 @@ class SpeakerControlCard extends Base {
       ...config,
       sections,
     };
-    if (!sections.includes(this._tab)) this._tab = sections[0];
     this._group = String(this._config.sync_group);
     if (this._sel == null) this._sel = readStored(this._group);
     this._render();
@@ -579,9 +730,9 @@ class SpeakerControlCard extends Base {
   }
 
   getCardSize() {
-    const size = { player: this._config?.player_style === "compact" ? 3 : 8, speakers: 4, favorites: 4, browse: 5, volumes: 3 };
+    const size = { player: this._config?.player_style === "compact" ? 3 : 8, speakers: 4, favorites: 4, library: 6, search: 6, browse: 5, volumes: 3 };
     const secs = this._visibleSections();
-    return secs.reduce((s, x) => s + (size[x] || 3), 0) + (secs.length > 1 && this._config.layout !== "stack" ? 1 : 0);
+    return secs.reduce((s, x) => s + (size[x] || 3), 0) + (secs.length > 1 && this._config?.layout !== "stack" ? 1 : 0);
   }
 
   getGridOptions() {
@@ -590,10 +741,19 @@ class SpeakerControlCard extends Base {
 
   /* ---------------- state ---------------- */
 
+  /** Sections from the config, or a default that depends on whether Music Assistant is there. */
+  _sections() {
+    const c = this._config;
+    if (c?.sections) return c.sections;
+    return this._players?.some((p) => p.platform === MA) ? DEFAULT_SECTIONS_MA : DEFAULT_SECTIONS;
+  }
+
   _visibleSections() {
     const c = this._config;
     if (!c) return [];
-    return c.layout === "stack" || c.sections.length === 1 ? c.sections : [this._tab];
+    const secs = this._sections();
+    if (!secs.includes(this._tab)) this._tab = secs[0];
+    return c.layout === "stack" || secs.length === 1 ? secs : [this._tab];
   }
 
   _shows(section) {
@@ -615,6 +775,24 @@ class SpeakerControlCard extends Base {
 
   _name(id) {
     return this._player(id)?.name || this._hass.states[id]?.attributes?.friendly_name || id;
+  }
+
+  _isMa(id) {
+    return this._player(id)?.platform === MA || this._hass.entities?.[id]?.platform === MA;
+  }
+
+  /** Any Music Assistant entity, for library lookups that don't depend on the speaker. */
+  _anyMa(cur) {
+    if (cur && this._isMa(cur.id)) return cur.id;
+    return (
+      this._players.find((p) => p.platform === MA)?.id ||
+      Object.values(this._hass.entities || {}).find((e) => e.platform === MA && e.entity_id.startsWith("media_player."))?.entity_id ||
+      null
+    );
+  }
+
+  _hasMa() {
+    return !!this._anyMa(null);
   }
 
   _select(id) {
@@ -646,6 +824,58 @@ class SpeakerControlCard extends Base {
     return "";
   }
 
+  /** Register an item for click handling during this render; returns its index. */
+  _reg(item) {
+    this._items.push(item);
+    return this._items.length - 1;
+  }
+
+  /* ---------------- Music Assistant calls ---------------- */
+
+  async _maCall(service, data, target) {
+    const msg = { type: "call_service", domain: MA, service, service_data: data || {}, return_response: true };
+    if (target) msg.target = target;
+    const r = await this._hass.callWS(msg);
+    return r?.response;
+  }
+
+  /** The Music Assistant config entry id (needed for search and get_library). */
+  async _maEntry() {
+    if (this._config.music_assistant_entry) return this._config.music_assistant_entry;
+    if (this._maEntryId) return this._maEntryId;
+    if (!this._maEntryP) {
+      this._maEntryP = (async () => {
+        try {
+          const r = await this._hass.callWS({ type: "config_entries/get", domain: MA });
+          const e = (r || []).find((x) => x.state === "loaded") || (r || [])[0];
+          if (e) return e.entry_id;
+        } catch {
+          /* not admin: fall back to the device's config entries */
+        }
+        const ids = new Set();
+        for (const e of Object.values(this._hass.entities || {})) {
+          if (e.platform !== MA) continue;
+          for (const x of this._hass.devices?.[e.device_id]?.config_entries || []) ids.add(x);
+        }
+        for (const id of ids) {
+          try {
+            await this._maCall("get_library", { config_entry_id: id, media_type: "playlist", limit: 1 });
+            return id;
+          } catch {
+            /* not the Music Assistant entry */
+          }
+        }
+        throw new Error("Couldn't find Music Assistant. Set 'music_assistant_entry' in the card.");
+      })();
+    }
+    try {
+      this._maEntryId = await this._maEntryP;
+      return this._maEntryId;
+    } finally {
+      this._maEntryP = null;
+    }
+  }
+
   /* ---------------- render ---------------- */
 
   _render() {
@@ -657,6 +887,14 @@ class SpeakerControlCard extends Base {
     this._raf = globalThis.requestAnimationFrame ? requestAnimationFrame(run) : setTimeout(run, 16);
   }
 
+  _prepare() {
+    this._players = discoverPlayers(this._hass, this._config);
+    this._groups = buildGroups(this._players, this._hass.states);
+    this._watch = [...this._players.map((p) => p.id), this._config.favorites_source].filter(Boolean);
+    this._cur = this._current();
+    return this._cur;
+  }
+
   _draw() {
     if (!this._hass || !this._config) return;
     if (!this.shadowRoot) {
@@ -664,10 +902,7 @@ class SpeakerControlCard extends Base {
       this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="bg"></div><div class="veil"></div><div class="root"></div><div class="ver">v${VERSION}</div></ha-card>`;
       this._bind();
     }
-    this._players = discoverPlayers(this._hass, this._config);
-    this._groups = buildGroups(this._players, this._hass.states);
-    this._watch = [...this._players.map((p) => p.id), this._config.favorites_source].filter(Boolean);
-    const cur = (this._cur = this._current());
+    const cur = this._prepare();
     const tpl = document.createElement("template");
     tpl.innerHTML = this._html(cur);
     morph(this.shadowRoot.querySelector(".root"), tpl.content, (el) => this._held(el));
@@ -675,7 +910,9 @@ class SpeakerControlCard extends Base {
   }
 
   _held(el) {
-    if (el.tagName !== "INPUT" || !el.dataset.hold) return false;
+    if (el.tagName !== "INPUT") return false;
+    if (el.type !== "range") return el === this.shadowRoot?.activeElement;
+    if (!el.dataset.hold) return false;
     if (el === this._dragging) return true;
     return !!this._hold && this._hold.key === el.dataset.hold && performance.now() < this._hold.until;
   }
@@ -683,11 +920,10 @@ class SpeakerControlCard extends Base {
   _paint(cur) {
     const card = this.shadowRoot.querySelector("ha-card");
     const art = cur ? this._art(cur.st) : "";
-    const showBg = this._config.background === "artwork" && !!art && this._shows("player") && !this._picker;
+    const showBg = this._config.background === "artwork" && !!art && this._shows("player") && !this._picker && !this._detail.length;
     const bg = this.shadowRoot.querySelector(".bg");
-    const want = showBg ? `url("${art.replace(/"/g, "%22")}")` : "";
-    if (want && bg.dataset.url !== art) {
-      bg.style.backgroundImage = want;
+    if (showBg && bg.dataset.url !== art) {
+      bg.style.backgroundImage = `url("${art.replace(/"/g, "%22")}")`;
       bg.dataset.url = art;
     }
     bg.classList.toggle("on", showBg);
@@ -731,6 +967,7 @@ class SpeakerControlCard extends Base {
 
   _html(cur) {
     const c = this._config;
+    this._items = [];
     let out = c.title ? `<div class="title ell">${esc(c.title)}</div>` : "";
     if (!cur) {
       return (
@@ -739,6 +976,7 @@ class SpeakerControlCard extends Base {
         <div>Set <code>entities</code>, or <code>platforms</code> (now: ${esc((c.platforms?.length ? c.platforms : DEFAULT_PLATFORMS).join(", "))}).</div></div>`
       );
     }
+    const secs = this._sections();
     const visible = this._visibleSections();
     const header = c.show_header ?? !visible.includes("player");
     if (header) out += this._headerHtml(cur);
@@ -746,19 +984,21 @@ class SpeakerControlCard extends Base {
     out += visible
       .map((s) => `<div class="sec ${s === "player" ? "" : "scroll"}" data-key="sec-${s}"${s === "player" ? "" : style}>${this._sectionHtml(s, cur)}</div>`)
       .join("");
-    if (c.layout !== "stack" && c.sections.length > 1) {
-      out += `<nav class="tabs">${c.sections
+    if (c.layout !== "stack" && secs.length > 1) {
+      out += `<nav class="tabs">${secs
         .map(
           (s) =>
             `<button class="tab ${s === this._tab ? "on" : ""}" data-action="tab" data-tab="${s}" data-key="tab-${s}"><ha-icon icon="${SECTION_ICON[s]}"></ha-icon><span>${SECTION_LABEL[s]}</span></button>`,
         )
         .join("")}</nav>`;
     }
+    if (this._detail.length) out += this._detailHtml(cur);
     if (this._picker) {
       out += `<div class="overlay" data-key="picker"><div class="shead"><span>Choose a speaker</span>
         <button class="ib sm" data-action="picker" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
         ${this._speakerList(cur, true)}</div>`;
     }
+    if (this._menu) out += this._menuHtml(cur);
     if (this._toast) out += `<div class="toast ${this._toast.err ? "err" : ""}" data-key="toast">${esc(this._toast.msg)}</div>`;
     return out;
   }
@@ -771,6 +1011,10 @@ class SpeakerControlCard extends Base {
         return this._speakersHtml(cur);
       case "favorites":
         return this._favoritesHtml(cur);
+      case "library":
+        return this._libraryHtml(cur);
+      case "search":
+        return this._searchHtml(cur);
       case "browse":
         return this._browseHtml(cur);
       case "volumes":
@@ -832,6 +1076,30 @@ class SpeakerControlCard extends Base {
     const seek = supports(st, F.SEEK);
     return `<div class="prog"><div class="bar ${seek ? "seek" : ""}" ${seek ? `data-action="seek" data-id="${st.entity_id}"` : ""}><i style="width:${pct}%"></i></div>
       ${times ? `<div class="times"><span>${fmtTime(pos)}</span><span>-${fmtTime(Math.max(0, dur - pos))}</span></div>` : ""}</div>`;
+  }
+
+  /** "Up next" line for Music Assistant speakers (from music_assistant.get_queue). */
+  _upNextHtml(cur) {
+    if (!this._isMa(cur.id) || this._config.show_up_next === false) return "";
+    const a = cur.st.attributes;
+    const key = `${cur.id}|${a.media_title || ""}|${a.media_content_id || ""}|${cur.st.state}`;
+    if (this._queue.key !== key) {
+      this._queue = { key, next: this._queue.key.split("|")[0] === cur.id ? this._queue.next : "" };
+      if (cur.st.state === "playing" || cur.st.state === "paused") {
+        const id = cur.id;
+        this._maCall("get_queue", {}, { entity_id: id })
+          .then((r) => {
+            if (this._queue.key !== key) return;
+            const next = upNext(r?.[id] || Object.values(r || {})[0]);
+            if (next !== this._queue.next) {
+              this._queue.next = next;
+              this._render();
+            }
+          })
+          .catch(() => {});
+      } else this._queue.next = "";
+    }
+    return this._queue.next ? `<div class="upnext"><b>Up next</b><span class="ell">${esc(this._queue.next)}</span></div>` : "";
   }
 
   _sliderHtml(action, id, level, label) {
@@ -900,7 +1168,7 @@ class SpeakerControlCard extends Base {
     let h = `<div class="player large">
       <div class="ptop">${this._whoHtml(cur)}${power}</div>
       ${this._artHtml(st, this._icon(id))}
-      <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>`;
+      <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}${this._upNextHtml(cur)}</div>`;
     if (st.state === "off" && supports(st, F.TURN_ON)) {
       h += `<button class="power" data-action="power" data-id="${id}"><ha-icon icon="mdi:power"></ha-icon>Turn on</button>`;
     } else if (st.state !== "unavailable") {
@@ -914,7 +1182,7 @@ class SpeakerControlCard extends Base {
     const m = this._meta(st);
     return `<div class="player compact">
       ${this._artHtml(st, this._icon(id))}
-      <div class="meta">${this._whoHtml(cur)}<div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>
+      <div class="meta">${this._whoHtml(cur)}<div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}${this._upNextHtml(cur)}</div>
       ${st.state === "unavailable" ? "" : this._ctlHtml(cur, false)}
       ${this._progHtml(st, false)}${this._config.compact_volume === false ? "" : this._mainVolHtml(cur)}</div>`;
   }
@@ -945,6 +1213,8 @@ class SpeakerControlCard extends Base {
 
   _speakerList(cur, picker) {
     const states = this._hass.states;
+    const curActive = ["playing", "paused"].includes(cur.st.state);
+    const canTransfer = curActive && this._isMa(cur.id);
     const rows = this._groups.map((g) => {
       const st = states[g.leader];
       const a = st.attributes;
@@ -956,6 +1226,8 @@ class SpeakerControlCard extends Base {
       let h = `<div class="spk ${sel ? "sel" : ""}" data-action="select" data-id="${g.leader}" data-key="spk-${g.leader}" role="button" tabindex="0">
         <span class="thumb">${art && active ? `<img src="${esc(art)}" alt="">` : `<ha-icon icon="${this._icon(g.leader)}"></ha-icon>`}${st.state === "playing" ? `<span class="eq"><i></i><i></i><i></i></span>` : ""}</span>
         <span class="info"><div class="n ell">${esc(names[0])}${names.length > 1 ? ` <span class="plus">+ ${esc(names.slice(1).join(", "))}</span>` : ""}</div><div class="s ell">${esc(line)}</div></span>`;
+      if (!sel && canTransfer && this._isMa(g.leader) && st.state !== "unavailable")
+        h += `<button class="ib sm" data-action="transfer" data-id="${g.leader}" title="Move the music from ${esc(this._name(cur.id))} here" aria-label="Move music here"><ha-icon icon="mdi:swap-horizontal"></ha-icon></button>`;
       if (!picker && this._canGroup(g.leader) && this._candidates(g.leader).length)
         h += `<button class="ib sm ${this._groupEdit === g.leader ? "on" : ""}" data-action="groupedit" data-id="${g.leader}" aria-label="Group speakers"><ha-icon icon="mdi:link-variant"></ha-icon></button>`;
       if (active || supports(st, F.PLAY))
@@ -1009,11 +1281,56 @@ class SpeakerControlCard extends Base {
     return `<div class="shead"><span>Volumes</span></div><div class="vols">${h || `<div class="empty">This speaker has no volume control in Home Assistant.</div>`}</div>`;
   }
 
+  /* ---------------- shared item rendering ---------------- */
+
+  /** A cover tile. action "fav" plays on tap; "item" opens albums/playlists and plays everything else. */
+  _tileHtml(f, action) {
+    const i = this._reg(f);
+    const img = this._thumb(f.image);
+    const play =
+      action === "item" && f.canPlay && f.canExpand
+        ? `<span class="pl touch" data-action="play" data-i="${i}" role="button" aria-label="Play"><ha-icon icon="mdi:play"></ha-icon></span>`
+        : `<span class="pl"><ha-icon icon="mdi:play"></ha-icon></span>`;
+    return `<div class="tile ${f.round ? "round" : ""}" role="button" tabindex="0" data-action="${action}" data-i="${i}" data-key="t-${esc(f.payload?.media_id || f.payload?.media_content_id || f.name)}" title="${esc(f.name)}">
+      <span class="cover">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<ha-icon icon="${f.icon || "mdi:music"}"></ha-icon>`}${f.canPlay ? play : ""}</span>
+      <span class="tn">${esc(f.name)}</span>${f.sub && this._config.tile_subtitles !== false ? `<span class="ts ell">${esc(f.sub)}</span>` : ""}</div>`;
+  }
+
+  /** A list row: tap opens or plays; ⋮ opens the queue menu for Music Assistant items. */
+  _rowHtml(f) {
+    const i = this._reg(f);
+    const img = this._thumb(f.image);
+    const more = f.payload?.kind === "ma" ? `<button class="ib sm" data-action="more" data-i="${i}" aria-label="More"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>` : "";
+    const tail = f.canExpand ? `<ha-icon icon="mdi:chevron-right"></ha-icon>` : "";
+    return `<div class="bitem" role="button" tabindex="0" data-action="item" data-i="${i}" data-key="r-${esc(f.payload?.media_id || f.payload?.media_content_id || f.name)}">
+      <span class="thumb ${f.round ? "round" : ""}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<ha-icon icon="${f.icon || "mdi:music"}"></ha-icon>`}</span>
+      <span class="info"><div class="n ell">${esc(f.name)}</div>${f.sub ? `<div class="s ell">${esc(f.sub)}</div>` : ""}</span>${more}${tail}</div>`;
+  }
+
+  _itemsHtml(items, { rows, style, cols } = {}) {
+    if (rows) return `<div class="blist">${items.map((f) => this._rowHtml(f)).join("")}</div>`;
+    const gridStyle =
+      style === "row"
+        ? ""
+        : ` style="grid-template-columns:${Number(cols) > 0 ? `repeat(${Number(cols)},minmax(0,1fr))` : "repeat(auto-fill,minmax(var(--sc-tile,96px),1fr))"}"`;
+    return `<div class="grid ${style === "row" ? "row" : ""}"${gridStyle}>${items.map((f) => this._tileHtml(f, "item")).join("")}</div>`;
+  }
+
+  _maNoteHtml(cur) {
+    if (this._isMa(cur.id)) return "";
+    return `<div class="note"><ha-icon icon="mdi:information-outline"></ha-icon><span>${esc(this._name(cur.id))} isn't a Music Assistant speaker. Choose one to play from your library.</span></div>`;
+  }
+
+  _spinner() {
+    return `<div class="empty"><div class="spin"></div></div>`;
+  }
+
   /* ---------------- favorites ---------------- */
 
   _favSource(cur) {
     const c = this._config;
     if (c.favorites_browse === false) return null;
+    if (this._isMa(cur.id) && c.favorites_source == null) return "ma";
     const src = c.favorites_source || cur.id;
     const st = this._hass.states[src];
     if (!st || !supports(st, F.BROWSE_MEDIA)) return null;
@@ -1028,46 +1345,65 @@ class SpeakerControlCard extends Base {
     const plat = cur.player?.platform;
     const blocks = [];
     const custom = (c.favorites || [])
-      .map((f) => ({ name: f.name || "Favorite", image: f.image || "", icon: f.icon, payload: favoritePayload(f, plat) }))
+      .map((f) => ({ name: f.name || "Favorite", image: f.image || "", icon: f.icon, canPlay: true, payload: favoritePayload(f, plat) }))
       .filter((f) => f.payload);
-    if (custom.length) blocks.push({ title: "", items: custom });
+    if (custom.length) blocks.push({ title: c.favorites_custom_title || "", items: custom });
     const src = this._favSource(cur);
     let status = "ok";
     if (src) {
       const entry = this._fav.get(src);
       if (!entry) {
         status = "loading";
-        queueMicrotask(() => this._loadFavorites(src));
+        queueMicrotask(() => (src === "ma" ? this._loadMaFavorites() : this._loadFavorites(src)));
       } else {
         status = entry.status;
         for (const b of entry.blocks) blocks.push(b);
       }
     }
-    this._favItems = blocks.flatMap((b) => b.items);
-    let i = 0;
+    const count = blocks.reduce((s, b) => s + b.items.length, 0);
     const style = c.favorites_style === "row" ? "row" : "grid";
     const cols = Number(c.favorites_columns) > 0 ? `grid-template-columns:repeat(${Number(c.favorites_columns)},minmax(0,1fr))` : "grid-template-columns:repeat(auto-fill,minmax(var(--sc-tile,96px),1fr))";
     const gridStyle = style === "row" ? "" : ` style="${cols}"`;
-    let h = c.favorites_title === false ? "" : `<div class="shead"><span>${esc(c.favorites_title || "Favorites")}</span>${src ? `<button class="act" data-action="favrefresh" data-id="${src}">Refresh</button>` : ""}</div>`;
+    let h =
+      c.favorites_title === false
+        ? ""
+        : `<div class="shead"><span>${esc(c.favorites_title || "Favorites")}</span>${src ? `<button class="act" data-action="favrefresh" data-id="${src}">Refresh</button>` : ""}</div>`;
     for (const b of blocks) {
+      if (!b.items.length) continue;
       if (b.title && blocks.length > 1) h += `<div class="fh">${esc(b.title)}</div>`;
-      h += `<div class="grid ${style}"${gridStyle}>${b.items.map((f) => this._tileHtml(f, i++, "fav")).join("")}</div>`;
+      h += `<div class="grid ${style}"${gridStyle}>${b.items.map((f) => this._tileHtml(f, "fav")).join("")}</div>`;
     }
-    if (status === "loading" && !this._favItems.length) h += `<div class="empty"><div class="spin"></div></div>`;
-    else if (status === "error") h += `<div class="empty">Couldn't load favorites from ${esc(this._name(src))}.</div>`;
-    else if (!this._favItems.length) {
-      h += `<div class="empty"><ha-icon icon="mdi:star-off-outline"></ha-icon><div>No favorites for ${esc(this._name(cur.id))}.</div>
-        <div>${plat === "alexa_media" ? "Echo devices can't list favorites; add them under <code>favorites:</code> with an <code>alexa_media:</code> payload." : "Add favorites in the speaker's app, or under <code>favorites:</code> in the card."}</div></div>`;
+    if (status === "loading" && !count) h += this._spinner();
+    else if (status === "error") h += `<div class="empty">Couldn't load favorites${src === "ma" ? " from Music Assistant" : ` from ${esc(this._name(src))}`}.</div>`;
+    else if (!count) {
+      const hint =
+        src === "ma"
+          ? "Mark playlists, albums, songs or stations as favorites (♥) in Music Assistant and they show up here."
+          : plat === "alexa_media"
+            ? "Echo devices can't list favorites; add them under <code>favorites:</code> with an <code>alexa_media:</code> payload."
+            : "Add favorites in the speaker's app, or under <code>favorites:</code> in the card.";
+      h += `<div class="empty"><ha-icon icon="mdi:star-off-outline"></ha-icon><div>No favorites yet.</div><div>${hint}</div></div>`;
     }
     return h;
   }
 
-  _tileHtml(f, i, action, { open } = {}) {
-    const img = this._thumb(f.image);
-    return `<button class="tile" data-action="${action}" data-i="${i}" data-key="${action}-${i}-${esc(f.name)}" title="${esc(f.name)}">
-      <span class="cover">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<ha-icon icon="${f.icon || "mdi:music"}"></ha-icon>`}
-      ${open ? (f.canPlay ? `<span class="pl always" data-action="bplay" data-i="${i}"><ha-icon icon="mdi:play"></ha-icon></span>` : "") : `<span class="pl"><ha-icon icon="mdi:play"></ha-icon></span>`}</span>
-      <span class="tn">${esc(f.name)}</span></button>`;
+  async _loadMaFavorites() {
+    if (this._fav.has("ma")) return;
+    this._fav.set("ma", { status: "loading", blocks: [] });
+    try {
+      const entry = await this._maEntry();
+      const types = this._config.favorites_types?.length ? this._config.favorites_types : ["playlist", "album", "radio", "track", "artist", "podcast", "audiobook"];
+      const res = await Promise.all(
+        types.map((t) =>
+          this._maCall("get_library", { config_entry_id: entry, media_type: t, favorite: true, limit: 100, order_by: "name" }).catch(() => null),
+        ),
+      );
+      const blocks = types.map((t, k) => ({ title: MA_TYPES[t] || t, items: (res[k]?.items || []).map(fromMa) })).filter((b) => b.items.length);
+      this._fav.set("ma", { status: "ok", blocks });
+    } catch (e) {
+      this._fav.set("ma", { status: "error", blocks: [], error: e?.message });
+    }
+    this._render();
   }
 
   async _browseWs(entity, id, type) {
@@ -1079,16 +1415,23 @@ class SpeakerControlCard extends Base {
     return this._hass.callWS(msg);
   }
 
-  _fromBrowse(x) {
-    return {
+  /** Card item from a media_player/browse_media child. */
+  _fromBrowse(x, ma) {
+    const item = {
       name: x.title,
       image: x.thumbnail || "",
       icon: CLASS_ICON[x.media_class] || (x.can_expand ? "mdi:folder-music" : "mdi:music"),
       canPlay: !!x.can_play,
       canExpand: !!x.can_expand,
-      node: x,
+      round: x.media_class === "artist",
+      browse: { media_content_id: x.media_content_id, media_content_type: x.media_content_type },
       payload: { media_content_id: x.media_content_id, media_content_type: x.media_content_type },
     };
+    if (ma) {
+      item.payload = { kind: "ma", media_id: x.media_content_id };
+      if (MA_TYPES[x.media_content_type]) item.payload.media_type = x.media_content_type;
+    }
+    return item;
   }
 
   async _loadFavorites(src) {
@@ -1122,6 +1465,193 @@ class SpeakerControlCard extends Base {
     this._render();
   }
 
+  /* ---------------- library (Music Assistant) ---------------- */
+
+  _libTypes() {
+    const t = this._config.library_types;
+    return Array.isArray(t) && t.length ? t.filter((x) => MA_TYPES[x]) : ["playlist", "album", "artist", "track", "radio"];
+  }
+
+  _libraryHtml(cur) {
+    if (!this._hasMa()) return `<div class="empty"><ha-icon icon="mdi:bookshelf"></ha-icon><div>The library needs Music Assistant.</div></div>`;
+    const lib = this._lib;
+    const types = this._libTypes();
+    if (!types.includes(lib.type)) lib.type = types[0];
+    const key = `${lib.type}|${lib.order}|${lib.favorite}|${lib.q}`;
+    if (lib.key !== key) {
+      lib.key = key;
+      lib.items = [];
+      lib.done = false;
+      lib.error = null;
+      queueMicrotask(() => this._loadLibrary());
+    }
+    let h = `<div class="tabsrow">${types
+      .map((t) => `<button class="chip ${t === lib.type ? "on" : ""}" data-action="libtype" data-type="${t}">${MA_TYPES[t]}</button>`)
+      .join("")}</div>
+      <div class="tools"><label class="field"><ha-icon icon="mdi:filter-variant"></ha-icon>
+        <input type="search" data-action="libq" placeholder="Filter ${esc(MA_TYPES[lib.type].toLowerCase())}…" value="${esc(lib.q)}" autocomplete="off"></label>
+        <button class="ib ${lib.favorite ? "on" : ""}" data-action="libfav" title="Favorites only" aria-label="Favorites only"><ha-icon icon="${lib.favorite ? "mdi:heart" : "mdi:heart-outline"}"></ha-icon></button>
+        <select class="sel" data-action="liborder" aria-label="Sort">${MA_ORDER.map(([v, l]) => `<option value="${v}" ${v === lib.order ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+    h += this._maNoteHtml(cur);
+    if (lib.error) return h + `<div class="empty">${esc(lib.error)}</div>`;
+    if (!lib.items.length) return h + (lib.loading || !lib.done ? this._spinner() : `<div class="empty">Nothing here${lib.q ? ` for “${esc(lib.q)}”` : ""}.</div>`);
+    h += this._itemsHtml(lib.items, { rows: lib.type === "track" });
+    if (!lib.done) h += `<div class="more">${lib.loading ? `<div class="spin"></div>` : `<button class="act" data-action="libmore">Show more</button>`}</div>`;
+    return h;
+  }
+
+  async _loadLibrary() {
+    const lib = this._lib;
+    if (lib.loading || lib.done) return;
+    const key = lib.key;
+    lib.loading = true;
+    this._render();
+    try {
+      const entry = await this._maEntry();
+      const data = { config_entry_id: entry, media_type: lib.type, limit: PAGE, offset: lib.items.length, order_by: lib.order };
+      if (lib.favorite) data.favorite = true;
+      if (lib.q) data.search = lib.q;
+      const r = await this._maCall("get_library", data);
+      if (lib.key !== key) return;
+      const items = (r?.items || []).map(fromMa);
+      lib.items = lib.items.concat(items);
+      lib.done = items.length < PAGE;
+    } catch (e) {
+      if (lib.key === key) lib.error = e?.message || "Couldn't load the library.";
+    } finally {
+      if (lib.key === key) lib.loading = false;
+      this._render();
+    }
+  }
+
+  /* ---------------- search (Music Assistant) ---------------- */
+
+  _searchHtml(cur) {
+    if (!this._hasMa()) return `<div class="empty"><ha-icon icon="mdi:magnify"></ha-icon><div>Search needs Music Assistant.</div></div>`;
+    const s = this._search;
+    const types = ["all", "track", "artist", "album", "playlist", "radio"];
+    let h = `<div class="tools" style="padding-top:12px"><label class="field"><ha-icon icon="mdi:magnify"></ha-icon>
+      <input type="search" data-action="search" placeholder="Songs, artists, albums, playlists, radio…" value="${esc(s.q)}" autocomplete="off" enterkeyhint="search">
+      ${s.q ? `<button class="ib sm" data-action="searchclear" aria-label="Clear"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</label></div>
+      <div class="tabsrow" style="padding-top:8px">${types
+        .map((t) => `<button class="chip ${t === s.type ? "on" : ""}" data-action="searchtype" data-type="${t}">${t === "all" ? "All" : MA_TYPES[t]}</button>`)
+        .join("")}</div>`;
+    h += this._maNoteHtml(cur);
+    if (s.q.trim().length < 2) {
+      return h + `<div class="empty"><ha-icon icon="mdi:music-note-outline"></ha-icon><div>Search all your music services at once.</div></div>`;
+    }
+    if (s.error) return h + `<div class="empty">${esc(s.error)}</div>`;
+    if (!s.res) return h + this._spinner();
+    const groups = [
+      ["track", s.res.tracks],
+      ["artist", s.res.artists],
+      ["album", s.res.albums],
+      ["playlist", s.res.playlists],
+      ["radio", s.res.radio],
+    ].filter(([t, list]) => (s.type === "all" || s.type === t) && Array.isArray(list) && list.length);
+    if (!groups.length) return h + (s.loading ? this._spinner() : `<div class="empty">No results for “${esc(s.q)}”.</div>`);
+    for (const [t, list] of groups) {
+      const items = list.map(fromMa);
+      if (s.type === "all") {
+        h += `<div class="fh"><span>${MA_TYPES[t]}</span>${list.length > 6 ? `<button class="act" data-action="searchtype" data-type="${t}">See all</button>` : ""}</div>`;
+        h += t === "track" ? this._itemsHtml(items.slice(0, 5), { rows: true }) : this._itemsHtml(items.slice(0, 12), { style: "row" });
+      } else {
+        h += this._itemsHtml(items, { rows: t === "track" });
+      }
+    }
+    return h;
+  }
+
+  async _runSearch() {
+    const s = this._search;
+    const q = s.q.trim();
+    if (q.length < 2) return;
+    const seq = ++s.seq;
+    s.loading = true;
+    s.error = null;
+    this._render();
+    try {
+      const entry = await this._maEntry();
+      const r = await this._maCall("search", { config_entry_id: entry, name: q, limit: Number(this._config.search_limit) || 20 });
+      if (seq !== s.seq) return;
+      s.res = r || {};
+    } catch (e) {
+      if (seq === s.seq) s.error = e?.message || "Search failed.";
+    } finally {
+      if (seq === s.seq) s.loading = false;
+      this._render();
+    }
+  }
+
+  /* ---------------- detail (album / playlist / artist) ---------------- */
+
+  _openDetail(item, cur) {
+    const entity = item.payload?.kind === "ma" ? this._anyMa(cur) : cur.id;
+    const d = { item, entity, node: null, error: null };
+    this._detail.push(d);
+    this._render();
+    this._browseWs(entity, item.browse.media_content_id, item.browse.media_content_type)
+      .then((node) => (d.node = node))
+      .catch((e) => (d.error = e?.message || "Couldn't open this."))
+      .finally(() => this._render());
+  }
+
+  _detailHtml(cur) {
+    const d = this._detail[this._detail.length - 1];
+    const it = d.item;
+    const i = this._reg(it);
+    const img = this._thumb(it.image || d.node?.thumbnail);
+    const isMa = it.payload?.kind === "ma";
+    let h = `<div class="overlay" data-key="detail-${this._detail.length}">
+      <div class="crumb"><button class="ib sm" data-action="dback" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button><span class="ct"></span>
+        ${this._detail.length > 1 ? `<button class="ib sm" data-action="dclose" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>
+      <div class="dhead"><div class="dcover ${it.round ? "round" : ""}">${img ? `<img src="${esc(img)}" alt="">` : `<ha-icon icon="${it.icon || "mdi:music"}"></ha-icon>`}</div>
+        <div style="min-width:0"><div class="dt">${esc(it.name)}</div>${it.sub ? `<div class="ds ell">${esc(it.sub)}</div>` : ""}
+        ${d.node?.children ? `<div class="ds">${d.node.children.length} ${d.node.children.length === 1 ? "item" : "items"}</div>` : ""}</div></div>`;
+    if (it.canPlay) {
+      h += `<div class="dbtns"><button class="pill main" data-action="play" data-i="${i}"><ha-icon icon="mdi:play"></ha-icon>Play</button>`;
+      if (isMa) {
+        h += `<button class="pill" data-action="shuffleplay" data-i="${i}"><ha-icon icon="mdi:shuffle"></ha-icon>Shuffle</button>`;
+        h += `<button class="pill" data-action="more" data-i="${i}"><ha-icon icon="mdi:dots-horizontal"></ha-icon>More</button>`;
+      }
+      h += `</div>`;
+      if (isMa) h += this._maNoteHtml(cur);
+    }
+    if (d.error) h += `<div class="empty">${esc(d.error)}</div>`;
+    else if (!d.node) h += this._spinner();
+    else {
+      const kids = (d.node.children || []).map((x) => this._fromBrowse(x, isMa));
+      if (!kids.length) h += `<div class="empty">Nothing in here.</div>`;
+      else {
+        const tiles = kids.every((k) => k.canExpand) && kids.filter((k) => k.image).length >= kids.length / 2;
+        h += this._itemsHtml(kids, { rows: !tiles });
+      }
+    }
+    return h + `</div>`;
+  }
+
+  /* ---------------- queue menu ---------------- */
+
+  _menuHtml() {
+    const it = this._menu.item;
+    if (!it) return "";
+    const i = this._reg(it);
+    const img = this._thumb(it.image);
+    const opts = [
+      ["play", "mdi:play", "Play now"],
+      ["playnext", "mdi:playlist-play", "Play next"],
+      ["enqueue", "mdi:playlist-plus", "Add to queue"],
+      ["replace", "mdi:playlist-remove", "Replace queue"],
+      ["radio", "mdi:radio-tower", "Start radio"],
+    ];
+    if (it.canExpand) opts.push(["open", "mdi:chevron-right", "Open"]);
+    return `<div class="scrim" data-action="menuclose" data-key="menu"><div class="sheet" data-action="noop">
+      <div class="sh"><span class="thumb ${it.round ? "round" : ""}">${img ? `<img src="${esc(img)}" alt="">` : `<ha-icon icon="${it.icon || "mdi:music"}"></ha-icon>`}</span>
+        <span class="info"><div class="n ell">${esc(it.name)}</div>${it.sub ? `<div class="s ell">${esc(it.sub)}</div>` : ""}</span></div>
+      ${opts.map(([a, icon, label]) => `<button class="opt" data-action="m-${a}" data-i="${i}"><ha-icon icon="${icon}"></ha-icon>${label}</button>`).join("")}
+    </div></div>`;
+  }
+
   /* ---------------- browse ---------------- */
 
   _browseHtml(cur) {
@@ -1139,24 +1669,13 @@ class SpeakerControlCard extends Base {
     let h = `<div class="crumb">${br.path.length > 1 ? `<button class="ib sm" data-action="bback" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
       <span class="ct ell">${esc(title)}</span>
       ${br.path.length > 1 ? `<button class="ib sm" data-action="bhome" aria-label="Library"><ha-icon icon="mdi:home-outline"></ha-icon></button>` : ""}</div>`;
-    if (br.loading && !br.node) return h + `<div class="empty"><div class="spin"></div></div>`;
+    if (br.loading && !br.node) return h + this._spinner();
     if (br.error) return h + `<div class="empty">${esc(br.error)}</div>`;
-    const items = (br.node?.children || []).map((x) => this._fromBrowse(x));
-    this._brItems = items;
+    const isMa = this._isMa(cur.id);
+    const items = (br.node?.children || []).map((x) => ({ ...this._fromBrowse(x, isMa), viaBrowse: true }));
     if (!items.length) return h + `<div class="empty">Nothing here.</div>`;
     const tiles = items.filter((x) => x.image).length >= items.length / 2 && br.node?.children_media_class !== "track";
-    if (tiles) {
-      h += `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(var(--sc-tile,96px),1fr))">${items.map((f, i) => this._tileHtml(f, i, "bopen", { open: f.canExpand })).join("")}</div>`;
-    } else {
-      h += `<div class="blist">${items
-        .map((f, i) => {
-          const img = this._thumb(f.image);
-          return `<button class="bitem" data-action="bopen" data-i="${i}" data-key="b-${i}-${esc(f.name)}"><span class="thumb">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<ha-icon icon="${f.icon}"></ha-icon>`}</span>
-            <span class="info ell">${esc(f.name)}</span>${f.canExpand && f.canPlay ? `<span class="ib sm" data-action="bplay" data-i="${i}"><ha-icon icon="mdi:play"></ha-icon></span>` : f.canExpand ? `<ha-icon icon="mdi:chevron-right" style="opacity:.5"></ha-icon>` : ""}</button>`;
-        })
-        .join("")}</div>`;
-    }
-    return h;
+    return h + this._itemsHtml(items, { rows: !tiles });
   }
 
   async _browseTo(entity, item, { back } = {}) {
@@ -1185,9 +1704,15 @@ class SpeakerControlCard extends Base {
     const r = this.shadowRoot;
     r.addEventListener("click", (e) => this._onClick(e));
     r.addEventListener("keydown", (e) => {
-      if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".spk")) {
+      if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[role=button]")) {
         e.preventDefault();
         this._onClick(e);
+      }
+      if (e.key === "Escape" && (this._menu || this._detail.length || this._picker)) {
+        if (this._menu) this._menu = null;
+        else if (this._detail.length) this._detail.pop();
+        else this._picker = false;
+        this._render();
       }
     });
     r.addEventListener("input", (e) => this._onInput(e));
@@ -1201,19 +1726,35 @@ class SpeakerControlCard extends Base {
   async _call(service, data, domain = "media_player") {
     try {
       await this._hass.callService(domain, service, data);
+      return true;
     } catch (e) {
       this._showToast(e?.message || String(e), true);
+      return false;
     }
   }
 
   _showToast(msg, err = false) {
     this._toast = { msg, err };
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => {
-      this._toast = null;
-      this._render();
-    }, err ? 5000 : 2500);
+    this._toastTimer = setTimeout(
+      () => {
+        this._toast = null;
+        this._render();
+      },
+      err ? 5000 : 2500,
+    );
     this._render();
+  }
+
+  _debounce(key, ms, fn) {
+    clearTimeout(this._timers.get(key));
+    this._timers.set(
+      key,
+      setTimeout(() => {
+        this._timers.delete(key);
+        fn();
+      }, ms),
+    );
   }
 
   _onClick(e) {
@@ -1223,10 +1764,14 @@ class SpeakerControlCard extends Base {
     const id = d.id;
     const st = id && this._hass.states[id];
     const cur = this._cur;
+    const item = d.i != null ? this._items[Number(d.i)] : null;
     switch (d.action) {
+      case "noop":
+        break;
       case "tab":
         this._tab = d.tab;
         this._picker = false;
+        this._detail = [];
         this._render();
         break;
       case "picker":
@@ -1286,6 +1831,9 @@ class SpeakerControlCard extends Base {
         if (ids.length) this._call("media_pause", { entity_id: ids });
         break;
       }
+      case "transfer":
+        this._transfer(cur.id, id);
+        break;
       case "groupedit":
         this._groupEdit = this._groupEdit === id ? null : id;
         this._render();
@@ -1308,28 +1856,88 @@ class SpeakerControlCard extends Base {
         if (ids.length) this._call("unjoin", { entity_id: ids });
         break;
       }
-      case "fav": {
-        const f = this._favItems?.[Number(d.i)];
-        if (f && cur) this._playOn(cur.id, f);
+      case "fav":
+        if (item) this._playItem(item);
         break;
-      }
       case "favrefresh":
         this._fav.delete(id);
         this._render();
         break;
-      case "bopen": {
-        const f = this._brItems?.[Number(d.i)];
-        if (!f || !cur) break;
-        if (f.canExpand) this._browseTo(cur.id, f.node);
-        else if (f.canPlay) this._playOn(cur.id, f);
+      case "item":
+        if (!item) break;
+        if (item.canExpand) {
+          if (item.viaBrowse && !(item.payload?.kind === "ma" && MA_EXPANDABLE.has(item.payload.media_type))) this._browseTo(cur.id, item.browse);
+          else this._openDetail(item, cur);
+        } else if (item.canPlay) this._playItem(item);
         break;
-      }
-      case "bplay": {
+      case "play":
         e.stopPropagation();
-        const f = this._brItems?.[Number(d.i)];
-        if (f && cur) this._playOn(cur.id, f);
+        if (item) this._playItem(item);
+        break;
+      case "shuffleplay":
+        if (item) this._playItem(item, { shuffle: true });
+        break;
+      case "more":
+        e.stopPropagation();
+        if (item) {
+          this._menu = { item };
+          this._render();
+        }
+        break;
+      case "menuclose":
+        this._menu = null;
+        this._render();
+        break;
+      case "m-play":
+      case "m-playnext":
+      case "m-enqueue":
+      case "m-replace":
+      case "m-radio":
+      case "m-open": {
+        const it = this._menu?.item || item;
+        this._menu = null;
+        this._render();
+        if (!it) break;
+        const opt = {
+          "m-play": { enqueue: "play" },
+          "m-playnext": { enqueue: "next" },
+          "m-enqueue": { enqueue: "add" },
+          "m-replace": { enqueue: "replace" },
+          "m-radio": { radio: true },
+        }[d.action];
+        if (d.action === "m-open") this._openDetail(it, cur);
+        else this._playItem(it, opt);
         break;
       }
+      case "dback":
+        this._detail.pop();
+        this._render();
+        break;
+      case "dclose":
+        this._detail = [];
+        this._render();
+        break;
+      case "libtype":
+        this._lib.type = d.type;
+        this._render();
+        break;
+      case "libfav":
+        this._lib.favorite = !this._lib.favorite;
+        this._render();
+        break;
+      case "libmore":
+        this._loadLibrary();
+        break;
+      case "searchtype":
+        this._search.type = d.type;
+        this._render();
+        break;
+      case "searchclear":
+        e.preventDefault();
+        Object.assign(this._search, { q: "", res: null, error: null, loading: false });
+        this._search.seq++;
+        this._render();
+        break;
       case "bback": {
         const path = this._br?.path || [];
         const parent = path[path.length - 2];
@@ -1345,11 +1953,42 @@ class SpeakerControlCard extends Base {
     }
   }
 
-  async _playOn(id, f) {
-    const data = { entity_id: id, ...f.payload };
+  async _transfer(from, to) {
     try {
-      await this._hass.callService("media_player", "play_media", data);
-      this._showToast(`Playing ${f.name} on ${this._name(id)}`);
+      await this._hass.callService(MA, "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to });
+      this._select(to);
+      this._showToast(`Moved to ${this._name(to)}`);
+    } catch (e) {
+      this._showToast(e?.message || String(e), true);
+    }
+  }
+
+  async _playItem(item, opts = {}) {
+    const cur = this._cur;
+    const p = item?.payload;
+    if (!p || !cur) return;
+    try {
+      if (p.kind === "ma") {
+        if (!this._isMa(cur.id)) {
+          this._showToast(`${this._name(cur.id)} isn't a Music Assistant speaker. Choose another one.`, true);
+          return;
+        }
+        if (opts.shuffle && supports(cur.st, F.SHUFFLE_SET) && !cur.st.attributes.shuffle) {
+          await this._hass.callService("media_player", "shuffle_set", { entity_id: cur.id, shuffle: true });
+        }
+        const data = { media_id: p.media_id };
+        if (p.media_type) data.media_type = p.media_type;
+        const enqueue = opts.enqueue || p.enqueue;
+        if (enqueue) data.enqueue = enqueue;
+        if (opts.radio || p.radio_mode) data.radio_mode = true;
+        await this._hass.callService(MA, "play_media", data, { entity_id: cur.id });
+      } else {
+        const data = { entity_id: cur.id, media_content_id: p.media_content_id, media_content_type: p.media_content_type };
+        if (opts.enqueue || p.enqueue) data.enqueue = opts.enqueue || p.enqueue;
+        await this._hass.callService("media_player", "play_media", data);
+      }
+      const verb = { next: "Playing next", add: "Added to the queue" }[opts.enqueue] || (opts.radio ? "Radio from" : "Playing");
+      this._showToast(`${verb}: ${item.name} · ${this._name(cur.id)}`);
     } catch (e) {
       this._showToast(e?.message || String(e), true);
     }
@@ -1357,30 +1996,49 @@ class SpeakerControlCard extends Base {
 
   _onInput(e) {
     const el = e.target;
-    if (el.type !== "range") return;
-    el.style.setProperty("--p", `${el.value}%`);
-    const pct = el.nextElementSibling;
-    if (pct?.classList.contains("pct")) pct.textContent = el.value;
-    const key = el.dataset.hold;
-    if (this._volTimers.has(key)) return;
-    this._volTimers.set(
-      key,
-      setTimeout(() => {
-        this._volTimers.delete(key);
-        this._sendVolume(el);
-      }, 250),
-    );
+    if (el.type === "range") {
+      el.style.setProperty("--p", `${el.value}%`);
+      const pct = el.nextElementSibling;
+      if (pct?.classList.contains("pct")) pct.textContent = el.value;
+      const key = el.dataset.hold;
+      if (this._timers.has(key)) return;
+      this._timers.set(
+        key,
+        setTimeout(() => {
+          this._timers.delete(key);
+          this._sendVolume(el);
+        }, 250),
+      );
+      return;
+    }
+    if (el.dataset.action === "search") {
+      this._search.q = el.value;
+      if (el.value.trim().length < 2) {
+        this._search.res = null;
+        this._search.seq++;
+        this._render();
+      }
+      this._debounce("search", 400, () => this._runSearch());
+    } else if (el.dataset.action === "libq") {
+      this._debounce("libq", 400, () => {
+        this._lib.q = el.value.trim();
+        this._render();
+      });
+    }
   }
 
   _onChange(e) {
     const el = e.target;
     if (el.type === "range") {
-      clearTimeout(this._volTimers.get(el.dataset.hold));
-      this._volTimers.delete(el.dataset.hold);
+      clearTimeout(this._timers.get(el.dataset.hold));
+      this._timers.delete(el.dataset.hold);
       this._hold = { key: el.dataset.hold, until: performance.now() + 2500 };
       this._sendVolume(el);
     } else if (el.dataset.action === "source" && el.value) {
       this._call("select_source", { entity_id: el.dataset.id, source: el.value });
+    } else if (el.dataset.action === "liborder") {
+      this._lib.order = el.value;
+      this._render();
     }
   }
 
@@ -1404,7 +2062,7 @@ class SpeakerControlCard extends Base {
 
 const LABELS = {
   title: "Title",
-  sections: "Sections (in this order)",
+  sections: "Sections in this order (empty = automatic)",
   layout: "Layout",
   player_style: "Player style",
   entities: "Speakers (empty = find them automatically)",
@@ -1413,12 +2071,12 @@ const LABELS = {
   sync_group: "Sync group (cards with the same name share the selected speaker)",
   background: "Background",
   accent: "Accent colour",
-  favorites_source: "Read favorites from (empty = the selected speaker)",
+  favorites_source: "Read favorites from (empty = Music Assistant / the selected speaker)",
   favorites_style: "Favorites style",
   favorites_columns: "Favorites columns (0 = automatic)",
+  library_types: "Library tabs",
   volumes_scope: "Volumes section shows",
   max_height: "Max height of lists in px (0 = none)",
-  show_header: "Show speaker bar above sections",
 };
 
 const opt = (pairs) => pairs.map(([value, label]) => ({ value, label }));
@@ -1444,9 +2102,9 @@ const SCHEMA = [
         multiple: true,
         custom_value: true,
         options: opt([
+          [MA, "Music Assistant"],
           ["sonos", "Sonos"],
           ["alexa_media", "Alexa Media Player"],
-          ["music_assistant", "Music Assistant"],
           ["cast", "Google Cast"],
         ]),
       },
@@ -1455,11 +2113,12 @@ const SCHEMA = [
   { name: "exclude", selector: { entity: { multiple: true, filter: { domain: "media_player" } } } },
   { name: "sync_group", selector: { text: {} } },
   { name: "favorites_source", selector: { entity: { filter: { domain: "media_player" } } } },
+  { name: "library_types", selector: { select: { multiple: true, reorder: true, options: opt(Object.entries(MA_TYPES)) } } },
   {
     type: "grid",
     name: "",
     schema: [
-      { name: "favorites_style", selector: { select: { mode: "dropdown", options: opt([["grid", "Grid"], ["row", "One scrolling row"]]) } } },
+      { name: "favorites_style", selector: { select: { mode: "dropdown", options: opt([["grid", "Grid"], ["row", "Scrolling rows"]]) } } },
       { name: "favorites_columns", selector: { number: { min: 0, max: 10, mode: "box" } } },
       { name: "volumes_scope", selector: { select: { mode: "dropdown", options: opt([["group", "Selected group"], ["all", "All speakers"]]) } } },
       { name: "max_height", selector: { number: { min: 0, max: 2000, step: 10, mode: "box", unit_of_measurement: "px" } } },
@@ -1499,7 +2158,7 @@ class SpeakerControlCardEditor extends Base {
     }
     this._form.hass = this._hass;
     this._form.schema = SCHEMA;
-    this._form.data = { sections: SECTIONS, layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", ...this._config };
+    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", ...this._config };
   }
 }
 
@@ -1510,7 +2169,7 @@ if (globalThis.customElements && !customElements.get(CARD)) {
   window.customCards.push({
     type: CARD,
     name: "Speaker Control Card",
-    description: "Sonos, Echo and other speakers in one card: player, favorites, browsing, grouping and volumes. Split it across cards that share the selected speaker.",
+    description: "Music Assistant, Sonos, Echo and other speakers in one card: player, favorites, library, search, grouping and volumes. Split it across cards that share the selected speaker.",
     preview: true,
   });
   console.info(`%c SPEAKER-CONTROL-CARD %c ${VERSION} `, "background:#7c4dff;color:#fff", "background:#ddd;color:#000");

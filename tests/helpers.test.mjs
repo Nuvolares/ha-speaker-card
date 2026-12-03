@@ -135,3 +135,43 @@ test("pickAccent finds the dominant saturated colour", () => {
   assert.equal(onColor([250, 240, 120]), "#111");
   assert.equal(onColor([40, 40, 160]), "#fff");
 });
+
+import { dedupePlayers, fromMa, upNext, maArtists } from "../speaker-control-card.js";
+
+test("dedupePlayers prefers the Music Assistant entity with the same name", () => {
+  const list = [
+    { id: "media_player.kitchen", name: "Kitchen", platform: "sonos" },
+    { id: "media_player.kitchen_2", name: "Kitchen", platform: "music_assistant" },
+    { id: "media_player.echo", name: "Bedroom Echo", platform: "alexa_media" },
+  ];
+  assert.deepEqual(dedupePlayers(list).map((p) => p.id), ["media_player.kitchen_2", "media_player.echo"]);
+  const hass = {
+    states: Object.fromEntries(list.map((p) => [p.id, { state: "idle", attributes: { friendly_name: p.name } }])),
+    entities: Object.fromEntries(list.map((p) => [p.id, { entity_id: p.id, platform: p.platform }])),
+  };
+  assert.equal(discoverPlayers(hass, {}).length, 2);
+  assert.equal(discoverPlayers(hass, { dedupe: false }).length, 3);
+});
+
+test("favoritePayload builds Music Assistant payloads from uri", () => {
+  const fav = { name: "Mix", music_assistant: { uri: "spotify://playlist/abc", radio_mode: true }, alexa_media: { id: "mix", type: "AMAZON_MUSIC" } };
+  assert.deepEqual(favoritePayload(fav, "music_assistant"), { kind: "ma", media_id: "spotify://playlist/abc", radio_mode: true });
+  assert.equal(favoritePayload(fav, "alexa_media").media_content_type, "AMAZON_MUSIC");
+  assert.deepEqual(favoritePayload({ uri: "library://album/3", media_type: "album" }, "music_assistant"), { kind: "ma", media_id: "library://album/3", media_type: "album" });
+  assert.equal(favoritePayload({ uri: "library://album/3" }, "sonos"), null);
+});
+
+test("fromMa, maArtists and upNext", () => {
+  const t = fromMa({ media_type: "track", uri: "spotify://track/1", name: "Song", version: "Live", image: "http://ma/img", artists: [{ name: "A" }, { name: "B" }], album: { name: "LP" } });
+  assert.equal(t.name, "Song (Live)");
+  assert.equal(t.sub, "A, B · LP");
+  assert.equal(t.canExpand, false);
+  assert.deepEqual(t.payload, { kind: "ma", media_id: "spotify://track/1", media_type: "track" });
+  const ar = fromMa({ media_type: "artist", uri: "library://artist/9", name: "X", image: null });
+  assert.ok(ar.canExpand && ar.round);
+  assert.equal(ar.image, "");
+  assert.equal(maArtists({ artists: ["Q"] }), "Q");
+  assert.equal(upNext({ next_item: { name: "fallback", media_item: { name: "Next", artists: [{ name: "Z" }] } } }), "Next · Z");
+  assert.equal(upNext({ next_item: { name: "Only name" } }), "Only name");
+  assert.equal(upNext({}), "");
+});
