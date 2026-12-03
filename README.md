@@ -87,6 +87,7 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `layout` | `tabs` | `tabs`: one section at a time with a tab bar. `stack`: all sections below each other. |
 | `player_style` | `large` | `large` or `compact`. |
 | `entities` | — | List of speakers (`media_player.x` or `{entity, name}`). When empty, speakers are found from `platforms`. |
+| `music_assistant_only` | `false` | Only show Music Assistant speakers; Sonos/Echo/... entities are left out. Also a switch in the card editor. |
 | `platforms` | `[music_assistant, sonos, alexa_media]` | Integrations to find speakers from. Use `[music_assistant]` to show only Music Assistant speakers. |
 | `dedupe` | `true` | Hide a Sonos/Echo/... speaker when Music Assistant has one with the same name. |
 | `exclude` | — | Speakers to leave out. |
@@ -107,7 +108,7 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `tile_subtitles` | `true` | Artist/owner line under tiles. |
 | `volumes_scope` | `group` | `group` (the selected group) or `all`. |
 | `max_height` | — | Max height in px for the sections; they scroll beyond it. |
-| `show_source` | `true` | Source picker in the player. |
+| `show_source` | `false` | Source picker (line-in, TV, ...) in the player. |
 | `compact_volume` | `true` | Volume slider in the compact player. |
 | `music_assistant_entry` | automatic | Music Assistant config entry id. Only needed if the card can't find it (see below). |
 | `title` | — | Card title. |

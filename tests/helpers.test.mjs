@@ -175,3 +175,23 @@ test("fromMa, maArtists and upNext", () => {
   assert.equal(upNext({ next_item: { name: "Only name" } }), "Only name");
   assert.equal(upNext({}), "");
 });
+
+import { platformsOf } from "../speaker-control-card.js";
+
+test("music_assistant_only limits discovery to Music Assistant", () => {
+  assert.deepEqual(platformsOf({ music_assistant_only: true, platforms: ["sonos"] }), ["music_assistant"]);
+  assert.deepEqual(platformsOf({ platforms: ["sonos"] }), ["sonos"]);
+  const hass = {
+    states: {
+      "media_player.kitchen": { state: "idle", attributes: { friendly_name: "Kitchen" } },
+      "media_player.kitchen_ma": { state: "idle", attributes: { friendly_name: "Kitchen MA" } },
+      "media_player.echo": { state: "idle", attributes: { friendly_name: "Echo" } },
+    },
+    entities: {
+      "media_player.kitchen": { entity_id: "media_player.kitchen", platform: "sonos" },
+      "media_player.kitchen_ma": { entity_id: "media_player.kitchen_ma", platform: "music_assistant" },
+      "media_player.echo": { entity_id: "media_player.echo", platform: "alexa_media" },
+    },
+  };
+  assert.deepEqual(discoverPlayers(hass, { music_assistant_only: true }).map((p) => p.id), ["media_player.kitchen_ma"]);
+});

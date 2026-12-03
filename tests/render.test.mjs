@@ -51,8 +51,10 @@ test("every classic section renders for a Sonos group", () => {
   assert.ok(!html.includes("Song <b>"));
   assert.ok(html.includes('data-action="gvol"'));
   assert.ok(html.includes('data-action="member"'));
-  assert.ok(html.includes("Line-in"));
+  assert.ok(!html.includes("Line-in"), "source picker is off by default");
   assert.ok(html.includes('class="badge">+1'));
+  const c2 = card({ layout: "stack", show_source: true });
+  assert.ok(c2._html(c2._cur).includes("Line-in"));
 });
 
 test("Echo: no grouping, no browse, hint for favorites", () => {

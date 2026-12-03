@@ -8,7 +8,7 @@
  * the music_assistant.* actions (play_media, search, get_library, get_queue, transfer_queue).
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 const MA = "music_assistant";
@@ -132,6 +132,12 @@ export function dedupePlayers(list) {
   return list.filter((p) => p.platform === MA || !ma.has(norm(p.name)));
 }
 
+/** Integrations to find speakers from. `music_assistant_only` wins over `platforms`. */
+export function platformsOf(config = {}) {
+  if (config.music_assistant_only) return [MA];
+  return config.platforms?.length ? config.platforms : DEFAULT_PLATFORMS;
+}
+
 /** The media_player entities this card manages, as [{id, name, platform}]. */
 export function discoverPlayers(hass, config = {}) {
   const states = hass?.states || {};
@@ -146,7 +152,7 @@ export function discoverPlayers(hass, config = {}) {
     for (const e of explicit) if (e.name) names[e.entity] = e.name;
     ids = explicit.map((e) => e.entity);
   } else {
-    const platforms = config.platforms?.length ? config.platforms : DEFAULT_PLATFORMS;
+    const platforms = platformsOf(config);
     ids = Object.values(reg)
       .filter((e) => e?.entity_id?.startsWith("media_player.") && platforms.includes(e.platform) && !e.hidden)
       .map((e) => e.entity_id);
@@ -973,7 +979,7 @@ class SpeakerControlCard extends Base {
       return (
         out +
         `<div class="empty"><ha-icon icon="mdi:speaker-off"></ha-icon><div>No speakers found</div>
-        <div>Set <code>entities</code>, or <code>platforms</code> (now: ${esc((c.platforms?.length ? c.platforms : DEFAULT_PLATFORMS).join(", "))}).</div></div>`
+        <div>${c.music_assistant_only ? "Music Assistant only is on, and Home Assistant has no Music Assistant speakers. Check the Music Assistant integration under Settings → Devices &amp; services." : `Set <code>entities</code>, or <code>platforms</code> (now: ${esc(platformsOf(c).join(", "))}).`}</div></div>`
       );
     }
     const secs = this._sections();
@@ -1144,7 +1150,7 @@ class SpeakerControlCard extends Base {
 
   _sourceHtml(st) {
     const list = st.attributes.source_list;
-    if (!supports(st, F.SELECT_SOURCE) || !Array.isArray(list) || !list.length || this._config.show_source === false) return "";
+    if (!supports(st, F.SELECT_SOURCE) || !Array.isArray(list) || !list.length || this._config.show_source !== true) return "";
     const cur = st.attributes.source;
     const opts = [cur && !list.includes(cur) ? cur : null, ...list].filter(Boolean);
     return `<select class="srcsel" data-action="source" data-id="${st.entity_id}" aria-label="Source">
@@ -2066,6 +2072,8 @@ const LABELS = {
   layout: "Layout",
   player_style: "Player style",
   entities: "Speakers (empty = find them automatically)",
+  music_assistant_only: "Music Assistant speakers only",
+  show_source: "Source picker in the player",
   platforms: "Integrations to find speakers from",
   exclude: "Leave out",
   sync_group: "Sync group (cards with the same name share the selected speaker)",
@@ -2092,6 +2100,14 @@ const SCHEMA = [
       { name: "player_style", selector: { select: { mode: "dropdown", options: opt([["large", "Large"], ["compact", "Compact"]]) } } },
       { name: "background", selector: { select: { mode: "dropdown", options: opt([["artwork", "Blurred artwork"], ["none", "Plain"]]) } } },
       { name: "accent", selector: { select: { mode: "dropdown", options: opt([["artwork", "From artwork"], ["theme", "Theme colour"]]) } } },
+    ],
+  },
+  {
+    type: "grid",
+    name: "",
+    schema: [
+      { name: "music_assistant_only", selector: { boolean: {} } },
+      { name: "show_source", selector: { boolean: {} } },
     ],
   },
   { name: "entities", selector: { entity: { multiple: true, filter: { domain: "media_player" } } } },

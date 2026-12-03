@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-03
+
+- New `music_assistant_only` option (also a switch in the editor): the card only shows Music Assistant speakers.
+- The source picker in the player is now off by default (`show_source: true` brings it back).
+- The "No speakers found" message says what to check when Music Assistant only is on.
+
 ## 0.2.0 — 2026-12-03
 
 - Built around Music Assistant:
