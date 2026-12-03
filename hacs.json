@@ -1,0 +1,6 @@
+{
+  "name": "Speaker Control Card",
+  "filename": "speaker-control-card.js",
+  "homeassistant": "2025.1.0",
+  "render_readme": true
+}
