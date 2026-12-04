@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 — 2026-12-04
+
+- When an Echo shows up from both Alexa Media Player and the official Alexa Devices integration, the card keeps only the Alexa Media Player one (`dedupe: false` to keep both).
+
 ## 0.4.1 — 2026-12-04
 
 - Fix for cards with a fixed height (sections dashboard with set rows): the player no longer runs under the tab bar. The artwork shrinks to fit, and anything that still does not fit scrolls above the tabs.

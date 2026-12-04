@@ -89,7 +89,7 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `entities` | — | List of speakers (`media_player.x` or `{entity, name}`). When empty, speakers are found from `platforms`. |
 | `music_assistant_only` | `false` | Only show Music Assistant speakers; Sonos/Echo/... entities are left out. Also a switch in the card editor. |
 | `platforms` | `[music_assistant, sonos, alexa_media, alexa_devices]` | Integrations to find speakers from. Use `[music_assistant]` to show only Music Assistant speakers. |
-| `dedupe` | `true` | Hide a Sonos/Echo/... speaker when Music Assistant has one with the same name. |
+| `dedupe` | `true` | Hide a Sonos/Echo/... speaker when Music Assistant has one with the same name, and an Alexa Devices Echo when Alexa Media Player has the same one. |
 | `exclude` | — | Speakers to leave out. |
 | `sync_group` | `default` | Cards with the same value share the selected speaker. The choice is also remembered in the browser. |
 | `background` | `artwork` | `artwork` (blurred cover behind the player) or `none`. |

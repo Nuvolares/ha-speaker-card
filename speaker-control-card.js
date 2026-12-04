@@ -8,7 +8,7 @@
  * the music_assistant.* actions (play_media, search, get_library, get_queue, transfer_queue).
  */
 
-const VERSION = "0.4.1";
+const VERSION = "0.4.2";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 const MA = "music_assistant";
@@ -131,7 +131,13 @@ const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
  */
 export function dedupePlayers(list) {
   const ma = new Set(list.filter((p) => p.platform === MA).map((p) => norm(p.name)));
-  return list.filter((p) => p.platform === MA || !ma.has(norm(p.name)));
+  const amp = new Set(list.filter((p) => p.platform === "alexa_media").map((p) => norm(p.name)));
+  return list.filter((p) => {
+    if (p.platform === MA) return true;
+    if (ma.has(norm(p.name))) return false;
+    // Echo in both Alexa Media Player and the official Alexa Devices: keep the Alexa Media Player one.
+    return !(p.platform === "alexa_devices" && amp.has(norm(p.name)));
+  });
 }
 
 /** Integrations to find speakers from. `music_assistant_only` wins over `platforms`. */

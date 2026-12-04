@@ -195,3 +195,12 @@ test("music_assistant_only limits discovery to Music Assistant", () => {
   };
   assert.deepEqual(discoverPlayers(hass, { music_assistant_only: true }).map((p) => p.id), ["media_player.kitchen_ma"]);
 });
+
+test("dedupePlayers keeps the Alexa Media Player Echo over the Alexa Devices one", () => {
+  const list = [
+    { id: "media_player.echo_amp", name: "Kitchen Echo", platform: "alexa_media" },
+    { id: "media_player.echo_official", name: "Kitchen Echo", platform: "alexa_devices" },
+    { id: "media_player.dot", name: "Office Dot", platform: "alexa_devices" },
+  ];
+  assert.deepEqual(dedupePlayers(list).map((p) => p.id), ["media_player.echo_amp", "media_player.dot"]);
+});
