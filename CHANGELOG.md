@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 — 2026-12-04
+
+- Fix for cards with a fixed height (sections dashboard with set rows): the player no longer runs under the tab bar. The artwork shrinks to fit, and anything that still does not fit scrolls above the tabs.
+- The version label no longer overlaps the last tab.
+
 ## 0.4.0 — 2026-12-04
 
 - Also finds Echo speakers from the official **Alexa Devices** integration (`alexa_devices`), once that integration provides media players. Own favorites can carry an `alexa_devices:` payload.

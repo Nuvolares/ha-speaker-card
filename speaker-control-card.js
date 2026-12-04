@@ -8,7 +8,7 @@
  * the music_assistant.* actions (play_media, search, get_library, get_queue, transfer_queue).
  */
 
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 const MA = "music_assistant";
@@ -415,7 +415,7 @@ ha-card { position: relative; overflow: hidden; height: 100%; display: flex; fle
   background: linear-gradient(180deg, color-mix(in srgb, var(--sc-bg) 45%, transparent) 0%, color-mix(in srgb, var(--sc-bg) 80%, transparent) 55%, var(--sc-bg) 100%); }
 .veil.on { opacity: 1; }
 .root { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.ver { position: absolute; right: 10px; bottom: 3px; font-size: .6rem; opacity: .35; z-index: 2; pointer-events: none; }
+.ver { position: absolute; right: 10px; bottom: 1px; font-size: .55rem; opacity: .35; z-index: 2; pointer-events: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -427,8 +427,11 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 .ib.sm { width: 34px; height: 34px; }
 .ib.sm ha-icon { --mdc-icon-size: 20px; }
 .title { padding: 14px 18px 0; font-size: 1.05rem; font-weight: 600; }
-.sec { display: flex; flex-direction: column; min-height: 0; }
+/* When the dashboard gives the card a fixed height, sections scroll instead of spilling under the tab bar,
+   and the player shrinks its artwork first. */
+.sec { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sec > * { flex-shrink: 0; }
+.sec > .player.large { flex-shrink: 1; min-height: 0; }
 .scroll { overflow-y: auto; overscroll-behavior: contain; }
 
 /* who / badge */
@@ -440,9 +443,9 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 .badge { background: var(--sc-accent); color: var(--sc-on-accent); border-radius: 999px; font-size: .68rem; padding: 1px 7px; font-weight: 600; flex: none; }
 
 /* large player */
-.player { padding: 14px 20px 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.player { padding: 14px 20px 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; container-type: inline-size; }
 .ptop { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
-.art { width: min(100%, var(--sc-art, 300px)); aspect-ratio: 1; border-radius: 18px; overflow: hidden; flex: none;
+.art { height: min(100cqw, var(--sc-art, 300px)); width: auto; aspect-ratio: 1; min-height: 64px; border-radius: 18px; overflow: hidden; flex: 0 1 auto;
   box-shadow: 0 14px 36px rgba(0,0,0,.28), 0 2px 6px rgba(0,0,0,.12);
   background: color-mix(in srgb, var(--sc-accent) 18%, var(--sc-bg)); display: flex; align-items: center; justify-content: center; }
 .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -616,7 +619,7 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .sheet .opt ha-icon { --mdc-icon-size: 22px; color: var(--sc-muted); }
 
 /* misc */
-.tabs { display: flex; border-top: 1px solid var(--sc-line); padding: 4px 6px 6px; margin-top: auto; position: relative; z-index: 1; }
+.tabs { display: flex; flex: none; border-top: 1px solid var(--sc-line); padding: 4px 6px 12px; margin-top: auto; position: relative; z-index: 1; background: color-mix(in srgb, var(--sc-bg) 70%, transparent); }
 .tab { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 2px; border-radius: 10px; font-size: .64rem; color: var(--sc-muted); transition: color .2s; }
 .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab ha-icon { --mdc-icon-size: 22px; }
@@ -744,7 +747,7 @@ class SpeakerControlCard extends Base {
   }
 
   getGridOptions() {
-    return { columns: 12, min_columns: 4 };
+    return { columns: 12, min_columns: 4, rows: "auto" };
   }
 
   /* ---------------- state ---------------- */
