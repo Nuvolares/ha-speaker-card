@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 — 2026-12-04
+
+- Also finds Echo speakers from the official **Alexa Devices** integration (`alexa_devices`), once that integration provides media players. Own favorites can carry an `alexa_devices:` payload.
+- Without Music Assistant the card works as in 0.1 (Player, Speakers, Favorites, Browse, Volumes); nothing to change in the config.
+
 ## 0.3.0 — 2026-12-03
 
 - New `music_assistant_only` option (also a switch in the editor): the card only shows Music Assistant speakers.

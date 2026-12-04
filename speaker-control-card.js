@@ -8,7 +8,7 @@
  * the music_assistant.* actions (play_media, search, get_library, get_queue, transfer_queue).
  */
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 const MA = "music_assistant";
@@ -34,7 +34,8 @@ export const F = {
 };
 
 export const SECTIONS = ["player", "speakers", "favorites", "library", "search", "browse", "volumes"];
-export const DEFAULT_PLATFORMS = [MA, "sonos", "alexa_media"];
+export const DEFAULT_PLATFORMS = [MA, "sonos", "alexa_media", "alexa_devices"];
+const ECHO = new Set(["alexa_media", "alexa_devices"]);
 const DEFAULT_SECTIONS = ["player", "speakers", "favorites", "browse", "volumes"];
 const DEFAULT_SECTIONS_MA = ["player", "favorites", "library", "search", "speakers", "volumes"];
 
@@ -59,6 +60,7 @@ const SECTION_ICON = {
 const PLATFORM_ICON = {
   sonos: "mdi:speaker",
   alexa_media: "mdi:amazon-alexa",
+  alexa_devices: "mdi:amazon-alexa",
   music_assistant: "mdi:speaker-wireless",
   cast: "mdi:cast-audio",
 };
@@ -1385,8 +1387,8 @@ class SpeakerControlCard extends Base {
       const hint =
         src === "ma"
           ? "Mark playlists, albums, songs or stations as favorites (♥) in Music Assistant and they show up here."
-          : plat === "alexa_media"
-            ? "Echo devices can't list favorites; add them under <code>favorites:</code> with an <code>alexa_media:</code> payload."
+          : ECHO.has(plat)
+            ? `Echo devices can't list favorites; add them under <code>favorites:</code> with an <code>${esc(plat)}:</code> payload.`
             : "Add favorites in the speaker's app, or under <code>favorites:</code> in the card.";
       h += `<div class="empty"><ha-icon icon="mdi:star-off-outline"></ha-icon><div>No favorites yet.</div><div>${hint}</div></div>`;
     }
@@ -1664,7 +1666,7 @@ class SpeakerControlCard extends Base {
     const st = cur.st;
     if (!supports(st, F.BROWSE_MEDIA)) {
       return `<div class="empty"><ha-icon icon="mdi:folder-off-outline"></ha-icon><div>${esc(this._name(cur.id))} can't be browsed from Home Assistant.</div>
-        ${cur.player?.platform === "alexa_media" ? "<div>Use favorites with an <code>alexa_media:</code> payload for Echo devices.</div>" : ""}</div>`;
+        ${ECHO.has(cur.player?.platform) ? `<div>Use favorites with an <code>${esc(cur.player.platform)}:</code> payload for Echo devices.</div>` : ""}</div>`;
     }
     if (!this._br || this._br.entity !== cur.id) {
       this._br = { entity: cur.id, path: [], node: null, loading: false, error: null };
@@ -2121,6 +2123,7 @@ const SCHEMA = [
           [MA, "Music Assistant"],
           ["sonos", "Sonos"],
           ["alexa_media", "Alexa Media Player"],
+          ["alexa_devices", "Alexa Devices (official)"],
           ["cast", "Google Cast"],
         ]),
       },
