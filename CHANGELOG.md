@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-04
+
+- Music Assistant support is removed. The `music_assistant_only`, `show_up_next`, `library_types`, `favorites_types`, `search_limit` and `music_assistant_entry` options are gone, and so are the Search section and queue transfer.
+- New **Library** with music sources that don't depend on the speaker: **Spotify** (Spotify integration), **Radio** (Radio Browser), **Sonos** (favorites, playlists, music library) and optionally **My media** or any browsable media player (`sources:`).
+- Spotify items play directly on Sonos; on Echo devices (Alexa Media Player) Alexa searches Spotify for the name, and radio stations go through TuneIn. When a speaker can't play something, the card says so.
+- Albums and playlists open with Play, Shuffle and (on speakers with a queue) Play next, Add to queue and Replace queue. Long lists get a filter box.
+- Favorites no longer depend on the selected speaker: Sonos favorites come from your first Sonos speaker, and your own favorites always show.
+- The old `browse` section is now the library; default tabs are Player, Favorites, Library, Speakers, Volumes.
+
 ## 0.4.2 — 2026-12-04
 
 - When an Echo shows up from both Alexa Media Player and the official Alexa Devices integration, the card keeps only the Alexa Media Player one (`dedupe: false` to keep both).

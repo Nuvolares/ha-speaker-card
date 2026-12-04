@@ -108,8 +108,8 @@ test("favoritePayload picks the platform payload, then any, then top level", () 
   assert.deepEqual(favoritePayload(fav, "alexa_media"), { media_content_id: "Chill playlist", media_content_type: "AMAZON_MUSIC" });
   assert.equal(favoritePayload(fav, "cast"), null);
   assert.deepEqual(favoritePayload({ any: { id: "http://x/radio.mp3", type: "music" } }, "cast").media_content_type, "music");
-  const top = { media_content_id: "spotify:playlist:1", media_content_type: "playlist", platforms: ["music_assistant"] };
-  assert.ok(favoritePayload(top, "music_assistant"));
+  const top = { media_content_id: "spotify:playlist:1", media_content_type: "playlist", platforms: ["cast"] };
+  assert.ok(favoritePayload(top, "cast"));
   assert.equal(favoritePayload(top, "sonos"), null);
   assert.equal(favoritePayload({ id: 5, type: "x", enqueue: "add" }, "sonos").enqueue, "add");
   assert.equal(favoritePayload({ name: "nothing" }, "sonos"), null);
@@ -136,64 +136,11 @@ test("pickAccent finds the dominant saturated colour", () => {
   assert.equal(onColor([40, 40, 160]), "#fff");
 });
 
-import { dedupePlayers, fromMa, upNext, maArtists } from "../speaker-control-card.js";
+import { dedupePlayers, platformsOf, librarySources, libraryPayload } from "../speaker-control-card.js";
 
-test("dedupePlayers prefers the Music Assistant entity with the same name", () => {
-  const list = [
-    { id: "media_player.kitchen", name: "Kitchen", platform: "sonos" },
-    { id: "media_player.kitchen_2", name: "Kitchen", platform: "music_assistant" },
-    { id: "media_player.echo", name: "Bedroom Echo", platform: "alexa_media" },
-  ];
-  assert.deepEqual(dedupePlayers(list).map((p) => p.id), ["media_player.kitchen_2", "media_player.echo"]);
-  const hass = {
-    states: Object.fromEntries(list.map((p) => [p.id, { state: "idle", attributes: { friendly_name: p.name } }])),
-    entities: Object.fromEntries(list.map((p) => [p.id, { entity_id: p.id, platform: p.platform }])),
-  };
-  assert.equal(discoverPlayers(hass, {}).length, 2);
-  assert.equal(discoverPlayers(hass, { dedupe: false }).length, 3);
-});
-
-test("favoritePayload builds Music Assistant payloads from uri", () => {
-  const fav = { name: "Mix", music_assistant: { uri: "spotify://playlist/abc", radio_mode: true }, alexa_media: { id: "mix", type: "AMAZON_MUSIC" } };
-  assert.deepEqual(favoritePayload(fav, "music_assistant"), { kind: "ma", media_id: "spotify://playlist/abc", radio_mode: true });
-  assert.equal(favoritePayload(fav, "alexa_media").media_content_type, "AMAZON_MUSIC");
-  assert.deepEqual(favoritePayload({ uri: "library://album/3", media_type: "album" }, "music_assistant"), { kind: "ma", media_id: "library://album/3", media_type: "album" });
-  assert.equal(favoritePayload({ uri: "library://album/3" }, "sonos"), null);
-});
-
-test("fromMa, maArtists and upNext", () => {
-  const t = fromMa({ media_type: "track", uri: "spotify://track/1", name: "Song", version: "Live", image: "http://ma/img", artists: [{ name: "A" }, { name: "B" }], album: { name: "LP" } });
-  assert.equal(t.name, "Song (Live)");
-  assert.equal(t.sub, "A, B · LP");
-  assert.equal(t.canExpand, false);
-  assert.deepEqual(t.payload, { kind: "ma", media_id: "spotify://track/1", media_type: "track" });
-  const ar = fromMa({ media_type: "artist", uri: "library://artist/9", name: "X", image: null });
-  assert.ok(ar.canExpand && ar.round);
-  assert.equal(ar.image, "");
-  assert.equal(maArtists({ artists: ["Q"] }), "Q");
-  assert.equal(upNext({ next_item: { name: "fallback", media_item: { name: "Next", artists: [{ name: "Z" }] } } }), "Next · Z");
-  assert.equal(upNext({ next_item: { name: "Only name" } }), "Only name");
-  assert.equal(upNext({}), "");
-});
-
-import { platformsOf } from "../speaker-control-card.js";
-
-test("music_assistant_only limits discovery to Music Assistant", () => {
-  assert.deepEqual(platformsOf({ music_assistant_only: true, platforms: ["sonos"] }), ["music_assistant"]);
-  assert.deepEqual(platformsOf({ platforms: ["sonos"] }), ["sonos"]);
-  const hass = {
-    states: {
-      "media_player.kitchen": { state: "idle", attributes: { friendly_name: "Kitchen" } },
-      "media_player.kitchen_ma": { state: "idle", attributes: { friendly_name: "Kitchen MA" } },
-      "media_player.echo": { state: "idle", attributes: { friendly_name: "Echo" } },
-    },
-    entities: {
-      "media_player.kitchen": { entity_id: "media_player.kitchen", platform: "sonos" },
-      "media_player.kitchen_ma": { entity_id: "media_player.kitchen_ma", platform: "music_assistant" },
-      "media_player.echo": { entity_id: "media_player.echo", platform: "alexa_media" },
-    },
-  };
-  assert.deepEqual(discoverPlayers(hass, { music_assistant_only: true }).map((p) => p.id), ["media_player.kitchen_ma"]);
+test("platformsOf defaults to Sonos and Alexa", () => {
+  assert.deepEqual(platformsOf({}), ["sonos", "alexa_media", "alexa_devices"]);
+  assert.deepEqual(platformsOf({ platforms: ["cast"] }), ["cast"]);
 });
 
 test("dedupePlayers keeps the Alexa Media Player Echo over the Alexa Devices one", () => {
@@ -201,6 +148,52 @@ test("dedupePlayers keeps the Alexa Media Player Echo over the Alexa Devices one
     { id: "media_player.echo_amp", name: "Kitchen Echo", platform: "alexa_media" },
     { id: "media_player.echo_official", name: "Kitchen Echo", platform: "alexa_devices" },
     { id: "media_player.dot", name: "Office Dot", platform: "alexa_devices" },
+    { id: "media_player.kitchen", name: "Kitchen Echo", platform: "sonos" },
   ];
-  assert.deepEqual(dedupePlayers(list).map((p) => p.id), ["media_player.echo_amp", "media_player.dot"]);
+  assert.deepEqual(dedupePlayers(list).map((p) => p.id), ["media_player.echo_amp", "media_player.dot", "media_player.kitchen"]);
+});
+
+test("favoritePayload needs media_content_id, not uri", () => {
+  assert.equal(favoritePayload({ uri: "library://album/3" }, "sonos"), null);
+});
+
+const SRC_HASS = {
+  config: { components: ["radio_browser"] },
+  states: { "media_player.sp": {}, "media_player.k": {}, "media_player.b": {} },
+  entities: {
+    "media_player.sp": { entity_id: "media_player.sp", platform: "spotify" },
+    "media_player.k": { entity_id: "media_player.k", platform: "sonos" },
+    "media_player.b": { entity_id: "media_player.b", platform: "sonos" },
+  },
+};
+
+test("librarySources finds Spotify, Radio Browser and Sonos, or takes them from the config", () => {
+  assert.deepEqual(librarySources(SRC_HASS, {}).map((s) => [s.key, s.entity || s.media_source]), [
+    ["spotify", "media_player.sp"],
+    ["radio", "media-source://radio_browser"],
+    ["sonos", "media_player.k"],
+  ]);
+  assert.equal(librarySources(SRC_HASS, { favorites_source: "media_player.b" })[2].entity, "media_player.b");
+  const noRadio = { ...SRC_HASS, config: { components: [] } };
+  assert.deepEqual(librarySources(noRadio, {}).map((s) => s.key), ["spotify", "sonos"]);
+  assert.deepEqual(librarySources(noRadio, { sources: ["radio"] }).map((s) => s.key), ["radio"], "explicit radio is kept");
+  const custom = librarySources(SRC_HASS, { sources: ["media", { name: "Plex", entity: "media_player.k" }, { name: "Jazz", media_source: "media-source://radio_browser/x" }] });
+  assert.deepEqual(custom.map((s) => [s.name, s.origin]), [["Media", "media"], ["Plex", "sonos"], ["Jazz", "radio"]]);
+});
+
+test("libraryPayload: which speaker can play what", () => {
+  const sp = { id: "spotify://e/spotify:album:1", type: "spotify://album", name: "Blue", origin: "spotify" };
+  const base = { media_content_id: sp.id, media_content_type: sp.type };
+  assert.deepEqual(libraryPayload(sp, "sonos"), base);
+  assert.deepEqual(libraryPayload(sp, "alexa_media"), { media_content_id: "Blue", media_content_type: "SPOTIFY" });
+  assert.equal(libraryPayload(sp, "cast"), null);
+  const radio = { id: "media-source://radio_browser/abc", type: "audio/mpeg", name: "FIP", origin: "radio" };
+  assert.equal(libraryPayload(radio, "sonos").media_content_id, radio.id);
+  assert.equal(libraryPayload(radio, "cast").media_content_id, radio.id);
+  assert.deepEqual(libraryPayload(radio, "alexa_media"), { media_content_id: "FIP", media_content_type: "TUNEIN" });
+  assert.equal(libraryPayload(radio, "alexa_devices"), null);
+  const fav = { id: "FV:2/1", type: "favorite_item_id", name: "X", origin: "sonos" };
+  assert.ok(libraryPayload(fav, "sonos"));
+  assert.equal(libraryPayload(fav, "alexa_media"), null);
+  assert.equal(libraryPayload({ ...fav, origin: "" }, ""), null);
 });

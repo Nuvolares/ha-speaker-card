@@ -1,17 +1,18 @@
 /*
  * Speaker Control Card
- * One card for every speaker in Home Assistant: Music Assistant, Sonos, Echo devices
- * (alexa_media), Cast and anything else that is a media_player.
+ * One card for every speaker in Home Assistant: Sonos, Echo devices (alexa_media),
+ * Cast and anything else that is a media_player.
  * Split it into several cards on a dashboard (a big player, a favorites strip,
- * a library, search...). Cards with the same `sync_group` share the selected speaker.
- * It uses Home Assistant's media_player services, media_player/browse_media, and
- * the music_assistant.* actions (play_media, search, get_library, get_queue, transfer_queue).
+ * a library...). Cards with the same `sync_group` share the selected speaker.
+ * Music comes from sources that don't depend on the speaker (Spotify, Radio Browser,
+ * the Sonos library, Home Assistant media); the selected speaker is just the output.
+ * It uses Home Assistant's media_player services, media_player/browse_media and
+ * media_source/browse_media.
  */
 
-const VERSION = "0.4.2";
+const VERSION = "0.5.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
-const MA = "music_assistant";
 
 /** MediaPlayerEntityFeature bits. */
 export const F = {
@@ -31,21 +32,21 @@ export const F = {
   BROWSE_MEDIA: 131072,
   REPEAT_SET: 262144,
   GROUPING: 524288,
+  MEDIA_ENQUEUE: 2097152,
 };
 
-export const SECTIONS = ["player", "speakers", "favorites", "library", "search", "browse", "volumes"];
-export const DEFAULT_PLATFORMS = [MA, "sonos", "alexa_media", "alexa_devices"];
+export const SECTIONS = ["player", "speakers", "favorites", "library", "volumes"];
+export const DEFAULT_PLATFORMS = ["sonos", "alexa_media", "alexa_devices"];
 const ECHO = new Set(["alexa_media", "alexa_devices"]);
-const DEFAULT_SECTIONS = ["player", "speakers", "favorites", "browse", "volumes"];
-const DEFAULT_SECTIONS_MA = ["player", "favorites", "library", "search", "speakers", "volumes"];
+const DEFAULT_SECTIONS = ["player", "favorites", "library", "speakers", "volumes"];
+/** Built-in music sources for the library. */
+export const SOURCE_KINDS = ["spotify", "radio", "sonos", "media"];
 
 const SECTION_LABEL = {
   player: "Player",
   speakers: "Speakers",
   favorites: "Favorites",
   library: "Library",
-  search: "Search",
-  browse: "Browse",
   volumes: "Volumes",
 };
 const SECTION_ICON = {
@@ -53,15 +54,12 @@ const SECTION_ICON = {
   speakers: "mdi:speaker-multiple",
   favorites: "mdi:star-outline",
   library: "mdi:bookshelf",
-  search: "mdi:magnify",
-  browse: "mdi:folder-music-outline",
   volumes: "mdi:tune-vertical",
 };
 const PLATFORM_ICON = {
   sonos: "mdi:speaker",
   alexa_media: "mdi:amazon-alexa",
   alexa_devices: "mdi:amazon-alexa",
-  music_assistant: "mdi:speaker-wireless",
   cast: "mdi:cast-audio",
 };
 const STATE_LABEL = {
@@ -92,24 +90,6 @@ const CLASS_ICON = {
   directory: "mdi:folder-music",
   folder: "mdi:folder-music",
 };
-/** Music Assistant media types: label for headings and tabs. */
-export const MA_TYPES = {
-  playlist: "Playlists",
-  album: "Albums",
-  artist: "Artists",
-  track: "Tracks",
-  radio: "Radio",
-  podcast: "Podcasts",
-  audiobook: "Audiobooks",
-};
-const MA_EXPANDABLE = new Set(["playlist", "album", "artist", "podcast", "audiobook"]);
-const MA_ORDER = [
-  ["name", "A–Z"],
-  ["timestamp_added_desc", "Recently added"],
-  ["last_played_desc", "Recently played"],
-  ["play_count_desc", "Most played"],
-];
-const PAGE = 60;
 
 /* ------------------------------------------------------------------ */
 /* Pure helpers (unit tested)                                         */
@@ -126,23 +106,16 @@ export function supports(st, flag) {
 const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /**
- * Music Assistant creates its own entity for each speaker it plays on. Drop the
- * original Sonos/Echo/... entity when a Music Assistant one has the same name.
+ * An Echo in both Alexa Media Player and the official Alexa Devices integration:
+ * keep the Alexa Media Player one.
  */
 export function dedupePlayers(list) {
-  const ma = new Set(list.filter((p) => p.platform === MA).map((p) => norm(p.name)));
   const amp = new Set(list.filter((p) => p.platform === "alexa_media").map((p) => norm(p.name)));
-  return list.filter((p) => {
-    if (p.platform === MA) return true;
-    if (ma.has(norm(p.name))) return false;
-    // Echo in both Alexa Media Player and the official Alexa Devices: keep the Alexa Media Player one.
-    return !(p.platform === "alexa_devices" && amp.has(norm(p.name)));
-  });
+  return list.filter((p) => !(p.platform === "alexa_devices" && amp.has(norm(p.name))));
 }
 
-/** Integrations to find speakers from. `music_assistant_only` wins over `platforms`. */
+/** Integrations to find speakers from. */
 export function platformsOf(config = {}) {
-  if (config.music_assistant_only) return [MA];
   return config.platforms?.length ? config.platforms : DEFAULT_PLATFORMS;
 }
 
@@ -237,28 +210,18 @@ export function groupVolumePlan(levels, target) {
 
 /**
  * What to play for a custom favorite on a speaker of `platform`.
- * A favorite can carry one payload per platform (`music_assistant:`, `sonos:`, `alexa_media:`...),
- * an `any:` payload, or media_content_id/media_content_type (or `uri`) at the top level.
- * Music Assistant payloads use `uri` (or media_id) and return {kind: "ma", ...}.
+ * A favorite can carry one payload per platform (`sonos:`, `alexa_media:`...),
+ * an `any:` payload, or media_content_id/media_content_type at the top level.
  */
 export function favoritePayload(item, platform) {
   if (!item || typeof item !== "object") return null;
   let raw = platform && item[platform];
   if (!raw) raw = item.any;
-  if (!raw && (item.media_content_id != null || item.id != null || item.uri != null)) {
+  if (!raw && (item.media_content_id != null || item.id != null)) {
     if (Array.isArray(item.platforms) && !item.platforms.includes(platform)) return null;
     raw = item;
   }
   if (!raw || typeof raw !== "object") return null;
-  const uri = raw.uri ?? raw.media_id;
-  if (uri != null) {
-    if (platform !== MA) return null;
-    const out = { kind: "ma", media_id: String(uri) };
-    if (raw.media_type) out.media_type = String(raw.media_type);
-    if (raw.enqueue) out.enqueue = raw.enqueue;
-    if (raw.radio_mode) out.radio_mode = true;
-    return out;
-  }
   const id = raw.media_content_id ?? raw.id;
   const type = raw.media_content_type ?? raw.type;
   if (id == null || !type) return null;
@@ -267,38 +230,73 @@ export function favoritePayload(item, platform) {
   return out;
 }
 
-/** "Artist A, Artist B" from a Music Assistant item. */
-export function maArtists(x) {
-  const a = x?.artists;
-  if (Array.isArray(a)) return a.map((y) => (typeof y === "string" ? y : y?.name)).filter(Boolean).join(", ");
-  return typeof x?.artist === "string" ? x.artist : "";
+const SOURCE_INFO = {
+  spotify: { name: "Spotify", icon: "mdi:spotify" },
+  radio: { name: "Radio", icon: "mdi:radio" },
+  sonos: { name: "Sonos", icon: "mdi:speaker" },
+  media: { name: "Media", icon: "mdi:folder-music" },
+};
+
+/**
+ * Music sources for the library, as [{key, name, icon, origin, entity?, media_source?}].
+ * `origin` says which speakers can play the items (see libraryPayload).
+ * Without `sources` in the config: Spotify, Radio Browser and the Sonos library, when present.
+ */
+export function librarySources(hass, config = {}) {
+  const reg = hass?.entities || {};
+  const states = hass?.states || {};
+  const firstOf = (plat) =>
+    Object.values(reg).find((e) => e?.entity_id?.startsWith("media_player.") && e.platform === plat && !e.hidden && states[e.entity_id])?.entity_id;
+  const explicit = Array.isArray(config.sources) && config.sources.length > 0;
+  const want = explicit ? config.sources : ["spotify", "radio", "sonos"];
+  const out = [];
+  want.forEach((s, i) => {
+    if (s === "spotify") {
+      const e = firstOf("spotify");
+      if (e) out.push({ key: "spotify", ...SOURCE_INFO.spotify, origin: "spotify", entity: e });
+    } else if (s === "radio") {
+      const has = (hass?.config?.components || []).includes("radio_browser");
+      if (has || explicit) out.push({ key: "radio", ...SOURCE_INFO.radio, origin: "radio", media_source: "media-source://radio_browser" });
+    } else if (s === "sonos") {
+      const fs = config.favorites_source;
+      const e = fs && reg[fs]?.platform === "sonos" ? fs : firstOf("sonos");
+      if (e) out.push({ key: "sonos", ...SOURCE_INFO.sonos, origin: "sonos", entity: e });
+    } else if (s === "media") {
+      out.push({ key: "media", ...SOURCE_INFO.media, origin: "media", media_source: "media-source://media_source" });
+    } else if (s && typeof s === "object" && (s.entity || s.media_source)) {
+      const plat = s.entity ? reg[s.entity]?.platform || "" : "";
+      const origin = s.media_source ? (String(s.media_source).startsWith("media-source://radio_browser") ? "radio" : "media") : plat === "spotify" ? "spotify" : plat;
+      const base = SOURCE_INFO[origin] || { name: "Library", icon: "mdi:music-box-multiple" };
+      out.push({ key: `src${i}`, name: s.name || base.name, icon: s.icon || base.icon, origin, entity: s.entity, media_source: s.media_source });
+    }
+  });
+  return out;
 }
 
-/** Card item from a Music Assistant library/search result. */
-export function fromMa(x) {
-  const type = x.media_type || "track";
-  const sub = [maArtists(x), type === "track" && x.album?.name ? x.album.name : ""].filter(Boolean).join(" · ") || (x.owner ? String(x.owner) : "");
-  return {
-    name: x.name + (x.version ? ` (${x.version})` : ""),
-    sub,
-    image: typeof x.image === "string" ? x.image : x.image?.path || "",
-    icon: CLASS_ICON[type] || "mdi:music",
-    type,
-    canPlay: true,
-    canExpand: MA_EXPANDABLE.has(type),
-    round: type === "artist",
-    payload: { kind: "ma", media_id: x.uri, media_type: type },
-    browse: { media_content_id: x.uri, media_content_type: type },
-  };
-}
-
-/** "Title · Artist" of the next queue item from a music_assistant.get_queue response entry. */
-export function upNext(q) {
-  const n = q?.next_item;
-  if (!n) return "";
-  const m = n.media_item;
-  if (m?.name) return [m.name, maArtists(m)].filter(Boolean).join(" · ");
-  return n.name || "";
+/**
+ * What to send to media_player.play_media on a speaker of `platform` for a library item
+ * {id, type, name, origin}, or null when that speaker can't play it.
+ * - Spotify: Sonos plays it directly (Home Assistant's Sonos integration understands Spotify
+ *   items); Echo devices (Alexa Media Player) search Spotify for the name.
+ * - Radio Browser and Home Assistant media: any speaker that takes a URL; Echos search TuneIn.
+ * - Anything else (Sonos favorites, another speaker's library): same integration only.
+ */
+export function libraryPayload(item, platform) {
+  if (!item) return null;
+  const base = { media_content_id: item.id, media_content_type: item.type };
+  const echo = platform === "alexa_media";
+  switch (item.origin) {
+    case "spotify":
+      if (platform === "sonos" || platform === "spotify") return base;
+      return echo ? { media_content_id: item.name, media_content_type: "SPOTIFY" } : null;
+    case "radio":
+      if (echo) return { media_content_id: item.name, media_content_type: "TUNEIN" };
+      return ECHO.has(platform) ? null : base;
+    case "media":
+      return ECHO.has(platform) ? null : base;
+    default:
+      return item.origin && item.origin === platform ? base : null;
+  }
 }
 
 /** Dominant, reasonably saturated colour of an RGBA pixel array, as [r,g,b], or null. */
@@ -459,8 +457,6 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 .meta { text-align: center; width: 100%; min-width: 0; }
 .meta .t { font-size: 1.3rem; font-weight: 650; line-height: 1.3; letter-spacing: -.01em; }
 .meta .a { color: var(--sc-muted); margin-top: 3px; font-size: .95rem; }
-.upnext { font-size: .78rem; color: var(--sc-muted); margin-top: 6px; display: flex; justify-content: center; gap: 4px; }
-.upnext b { font-weight: 600; color: var(--primary-text-color); opacity: .8; flex: none; }
 .prog { width: 100%; }
 .bar { height: 6px; border-radius: 3px; background: var(--sc-track); position: relative; }
 .bar.seek { cursor: pointer; }
@@ -490,7 +486,6 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 .player.compact .meta { flex: 1; text-align: left; }
 .player.compact .meta .t { font-size: 1rem; }
 .player.compact .meta .a { font-size: .82rem; }
-.player.compact .upnext { justify-content: flex-start; }
 .player.compact .who { padding: 2px 8px 2px 6px; font-size: .76rem; margin-bottom: 4px; }
 .player.compact .ctl { gap: 0; }
 .player.compact .play { width: 44px; height: 44px; box-shadow: none; }
@@ -589,7 +584,8 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .more { display: flex; justify-content: center; padding: 0 16px 16px; }
 .more .act { border: 1px solid var(--sc-line); padding: 8px 16px; border-radius: 999px; }
 
-/* library / search controls */
+/* library controls */
+.libnode { display: flex; align-items: center; gap: 8px; padding: 2px 16px 6px; flex-wrap: wrap; }
 .tabsrow { display: flex; gap: 6px; padding: 12px 16px 4px; overflow-x: auto; scrollbar-width: none; }
 .tabsrow::-webkit-scrollbar { display: none; }
 .tools { display: flex; gap: 8px; padding: 8px 16px 0; align-items: center; }
@@ -601,15 +597,6 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .field .ib { margin-right: -8px; }
 .tools .ib.on { background: color-mix(in srgb, var(--sc-accent) 15%, transparent); }
 
-/* detail overlay */
-.dhead { display: flex; gap: 14px; padding: 4px 16px 8px; align-items: flex-end; }
-.dhead .dcover { width: 112px; height: 112px; border-radius: 14px; overflow: hidden; flex: none; box-shadow: 0 8px 22px rgba(0,0,0,.25);
-  background: color-mix(in srgb, var(--sc-accent) 16%, var(--sc-bg)); display: flex; align-items: center; justify-content: center; }
-.dhead .dcover.round { border-radius: 50%; }
-.dhead .dcover img { width: 100%; height: 100%; object-fit: cover; }
-.dhead .dcover ha-icon { --mdc-icon-size: 44px; color: var(--sc-accent); }
-.dhead .dt { font-size: 1.15rem; font-weight: 650; line-height: 1.25; }
-.dhead .ds { color: var(--sc-muted); font-size: .85rem; margin-top: 2px; }
 .dbtns { display: flex; gap: 8px; padding: 4px 16px 6px; flex-wrap: wrap; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 999px; font-weight: 600; font-size: .85rem; background: var(--sc-soft); }
 .pill.main { background: var(--sc-accent); color: var(--sc-on-accent); }
@@ -657,12 +644,10 @@ class SpeakerControlCard extends Base {
     this._groupEdit = null;
     this._showMembers = false;
     this._fav = new Map();
-    this._br = null;
-    this._lib = { type: null, order: "name", favorite: false, q: "", key: "", items: [], done: false, loading: false, error: null };
-    this._search = { q: "", type: "all", res: null, loading: false, seq: 0, error: null };
-    this._detail = [];
+    this._libKey = null;
+    this._libs = new Map();
+    this._libQ = "";
     this._menu = null;
-    this._queue = { key: "", next: "" };
     this._items = [];
     this._signed = new Map();
     this._accent = new Map();
@@ -697,10 +682,12 @@ class SpeakerControlCard extends Base {
     if (!config) throw new Error("Invalid configuration");
     let sections = null;
     if (config.sections?.length) {
-      sections = config.sections.filter((s) => SECTIONS.includes(s));
+      // "browse" (before 0.5) is now the library.
+      sections = [...new Set(config.sections.map((s) => (s === "browse" ? "library" : s)))].filter((s) => SECTIONS.includes(s));
       if (!sections.length) throw new Error(`'sections' must list some of: ${SECTIONS.join(", ")}`);
     }
     if (config.favorites != null && !Array.isArray(config.favorites)) throw new Error("'favorites' must be a list");
+    if (config.sources != null && !Array.isArray(config.sources)) throw new Error("'sources' must be a list");
     this._config = {
       layout: "tabs",
       player_style: "large",
@@ -747,7 +734,7 @@ class SpeakerControlCard extends Base {
   }
 
   getCardSize() {
-    const size = { player: this._config?.player_style === "compact" ? 3 : 8, speakers: 4, favorites: 4, library: 6, search: 6, browse: 5, volumes: 3 };
+    const size = { player: this._config?.player_style === "compact" ? 3 : 8, speakers: 4, favorites: 4, library: 6, volumes: 3 };
     const secs = this._visibleSections();
     return secs.reduce((s, x) => s + (size[x] || 3), 0) + (secs.length > 1 && this._config?.layout !== "stack" ? 1 : 0);
   }
@@ -758,11 +745,8 @@ class SpeakerControlCard extends Base {
 
   /* ---------------- state ---------------- */
 
-  /** Sections from the config, or a default that depends on whether Music Assistant is there. */
   _sections() {
-    const c = this._config;
-    if (c?.sections) return c.sections;
-    return this._players?.some((p) => p.platform === MA) ? DEFAULT_SECTIONS_MA : DEFAULT_SECTIONS;
+    return this._config?.sections || DEFAULT_SECTIONS;
   }
 
   _visibleSections() {
@@ -792,24 +776,6 @@ class SpeakerControlCard extends Base {
 
   _name(id) {
     return this._player(id)?.name || this._hass.states[id]?.attributes?.friendly_name || id;
-  }
-
-  _isMa(id) {
-    return this._player(id)?.platform === MA || this._hass.entities?.[id]?.platform === MA;
-  }
-
-  /** Any Music Assistant entity, for library lookups that don't depend on the speaker. */
-  _anyMa(cur) {
-    if (cur && this._isMa(cur.id)) return cur.id;
-    return (
-      this._players.find((p) => p.platform === MA)?.id ||
-      Object.values(this._hass.entities || {}).find((e) => e.platform === MA && e.entity_id.startsWith("media_player."))?.entity_id ||
-      null
-    );
-  }
-
-  _hasMa() {
-    return !!this._anyMa(null);
   }
 
   _select(id) {
@@ -845,52 +811,6 @@ class SpeakerControlCard extends Base {
   _reg(item) {
     this._items.push(item);
     return this._items.length - 1;
-  }
-
-  /* ---------------- Music Assistant calls ---------------- */
-
-  async _maCall(service, data, target) {
-    const msg = { type: "call_service", domain: MA, service, service_data: data || {}, return_response: true };
-    if (target) msg.target = target;
-    const r = await this._hass.callWS(msg);
-    return r?.response;
-  }
-
-  /** The Music Assistant config entry id (needed for search and get_library). */
-  async _maEntry() {
-    if (this._config.music_assistant_entry) return this._config.music_assistant_entry;
-    if (this._maEntryId) return this._maEntryId;
-    if (!this._maEntryP) {
-      this._maEntryP = (async () => {
-        try {
-          const r = await this._hass.callWS({ type: "config_entries/get", domain: MA });
-          const e = (r || []).find((x) => x.state === "loaded") || (r || [])[0];
-          if (e) return e.entry_id;
-        } catch {
-          /* not admin: fall back to the device's config entries */
-        }
-        const ids = new Set();
-        for (const e of Object.values(this._hass.entities || {})) {
-          if (e.platform !== MA) continue;
-          for (const x of this._hass.devices?.[e.device_id]?.config_entries || []) ids.add(x);
-        }
-        for (const id of ids) {
-          try {
-            await this._maCall("get_library", { config_entry_id: id, media_type: "playlist", limit: 1 });
-            return id;
-          } catch {
-            /* not the Music Assistant entry */
-          }
-        }
-        throw new Error("Couldn't find Music Assistant. Set 'music_assistant_entry' in the card.");
-      })();
-    }
-    try {
-      this._maEntryId = await this._maEntryP;
-      return this._maEntryId;
-    } finally {
-      this._maEntryP = null;
-    }
   }
 
   /* ---------------- render ---------------- */
@@ -937,7 +857,7 @@ class SpeakerControlCard extends Base {
   _paint(cur) {
     const card = this.shadowRoot.querySelector("ha-card");
     const art = cur ? this._art(cur.st) : "";
-    const showBg = this._config.background === "artwork" && !!art && this._shows("player") && !this._picker && !this._detail.length;
+    const showBg = this._config.background === "artwork" && !!art && this._shows("player") && !this._picker;
     const bg = this.shadowRoot.querySelector(".bg");
     if (showBg && bg.dataset.url !== art) {
       bg.style.backgroundImage = `url("${art.replace(/"/g, "%22")}")`;
@@ -990,7 +910,7 @@ class SpeakerControlCard extends Base {
       return (
         out +
         `<div class="empty"><ha-icon icon="mdi:speaker-off"></ha-icon><div>No speakers found</div>
-        <div>${c.music_assistant_only ? "Music Assistant only is on, and Home Assistant has no Music Assistant speakers. Check the Music Assistant integration under Settings → Devices &amp; services." : `Set <code>entities</code>, or <code>platforms</code> (now: ${esc(platformsOf(c).join(", "))}).`}</div></div>`
+        <div>Set <code>entities</code>, or <code>platforms</code> (now: ${esc(platformsOf(c).join(", "))}).</div></div>`
       );
     }
     const secs = this._sections();
@@ -1009,7 +929,6 @@ class SpeakerControlCard extends Base {
         )
         .join("")}</nav>`;
     }
-    if (this._detail.length) out += this._detailHtml(cur);
     if (this._picker) {
       out += `<div class="overlay" data-key="picker"><div class="shead"><span>Choose a speaker</span>
         <button class="ib sm" data-action="picker" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
@@ -1030,10 +949,6 @@ class SpeakerControlCard extends Base {
         return this._favoritesHtml(cur);
       case "library":
         return this._libraryHtml(cur);
-      case "search":
-        return this._searchHtml(cur);
-      case "browse":
-        return this._browseHtml(cur);
       case "volumes":
         return this._volumesHtml(cur);
       default:
@@ -1093,30 +1008,6 @@ class SpeakerControlCard extends Base {
     const seek = supports(st, F.SEEK);
     return `<div class="prog"><div class="bar ${seek ? "seek" : ""}" ${seek ? `data-action="seek" data-id="${st.entity_id}"` : ""}><i style="width:${pct}%"></i></div>
       ${times ? `<div class="times"><span>${fmtTime(pos)}</span><span>-${fmtTime(Math.max(0, dur - pos))}</span></div>` : ""}</div>`;
-  }
-
-  /** "Up next" line for Music Assistant speakers (from music_assistant.get_queue). */
-  _upNextHtml(cur) {
-    if (!this._isMa(cur.id) || this._config.show_up_next === false) return "";
-    const a = cur.st.attributes;
-    const key = `${cur.id}|${a.media_title || ""}|${a.media_content_id || ""}|${cur.st.state}`;
-    if (this._queue.key !== key) {
-      this._queue = { key, next: this._queue.key.split("|")[0] === cur.id ? this._queue.next : "" };
-      if (cur.st.state === "playing" || cur.st.state === "paused") {
-        const id = cur.id;
-        this._maCall("get_queue", {}, { entity_id: id })
-          .then((r) => {
-            if (this._queue.key !== key) return;
-            const next = upNext(r?.[id] || Object.values(r || {})[0]);
-            if (next !== this._queue.next) {
-              this._queue.next = next;
-              this._render();
-            }
-          })
-          .catch(() => {});
-      } else this._queue.next = "";
-    }
-    return this._queue.next ? `<div class="upnext"><b>Up next</b><span class="ell">${esc(this._queue.next)}</span></div>` : "";
   }
 
   _sliderHtml(action, id, level, label) {
@@ -1185,7 +1076,7 @@ class SpeakerControlCard extends Base {
     let h = `<div class="player large">
       <div class="ptop">${this._whoHtml(cur)}${power}</div>
       ${this._artHtml(st, this._icon(id))}
-      <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}${this._upNextHtml(cur)}</div>`;
+      <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>`;
     if (st.state === "off" && supports(st, F.TURN_ON)) {
       h += `<button class="power" data-action="power" data-id="${id}"><ha-icon icon="mdi:power"></ha-icon>Turn on</button>`;
     } else if (st.state !== "unavailable") {
@@ -1199,7 +1090,7 @@ class SpeakerControlCard extends Base {
     const m = this._meta(st);
     return `<div class="player compact">
       ${this._artHtml(st, this._icon(id))}
-      <div class="meta">${this._whoHtml(cur)}<div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}${this._upNextHtml(cur)}</div>
+      <div class="meta">${this._whoHtml(cur)}<div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>
       ${st.state === "unavailable" ? "" : this._ctlHtml(cur, false)}
       ${this._progHtml(st, false)}${this._config.compact_volume === false ? "" : this._mainVolHtml(cur)}</div>`;
   }
@@ -1230,8 +1121,6 @@ class SpeakerControlCard extends Base {
 
   _speakerList(cur, picker) {
     const states = this._hass.states;
-    const curActive = ["playing", "paused"].includes(cur.st.state);
-    const canTransfer = curActive && this._isMa(cur.id);
     const rows = this._groups.map((g) => {
       const st = states[g.leader];
       const a = st.attributes;
@@ -1243,8 +1132,6 @@ class SpeakerControlCard extends Base {
       let h = `<div class="spk ${sel ? "sel" : ""}" data-action="select" data-id="${g.leader}" data-key="spk-${g.leader}" role="button" tabindex="0">
         <span class="thumb">${art && active ? `<img src="${esc(art)}" alt="">` : `<ha-icon icon="${this._icon(g.leader)}"></ha-icon>`}${st.state === "playing" ? `<span class="eq"><i></i><i></i><i></i></span>` : ""}</span>
         <span class="info"><div class="n ell">${esc(names[0])}${names.length > 1 ? ` <span class="plus">+ ${esc(names.slice(1).join(", "))}</span>` : ""}</div><div class="s ell">${esc(line)}</div></span>`;
-      if (!sel && canTransfer && this._isMa(g.leader) && st.state !== "unavailable")
-        h += `<button class="ib sm" data-action="transfer" data-id="${g.leader}" title="Move the music from ${esc(this._name(cur.id))} here" aria-label="Move music here"><ha-icon icon="mdi:swap-horizontal"></ha-icon></button>`;
       if (!picker && this._canGroup(g.leader) && this._candidates(g.leader).length)
         h += `<button class="ib sm ${this._groupEdit === g.leader ? "on" : ""}" data-action="groupedit" data-id="${g.leader}" aria-label="Group speakers"><ha-icon icon="mdi:link-variant"></ha-icon></button>`;
       if (active || supports(st, F.PLAY))
@@ -1300,7 +1187,7 @@ class SpeakerControlCard extends Base {
 
   /* ---------------- shared item rendering ---------------- */
 
-  /** A cover tile. action "fav" plays on tap; "item" opens albums/playlists and plays everything else. */
+  /** A cover tile. action "fav" plays on tap; "item" opens folders (albums, playlists...) and plays everything else. */
   _tileHtml(f, action) {
     const i = this._reg(f);
     const img = this._thumb(f.image);
@@ -1308,18 +1195,18 @@ class SpeakerControlCard extends Base {
       action === "item" && f.canPlay && f.canExpand
         ? `<span class="pl touch" data-action="play" data-i="${i}" role="button" aria-label="Play"><ha-icon icon="mdi:play"></ha-icon></span>`
         : `<span class="pl"><ha-icon icon="mdi:play"></ha-icon></span>`;
-    return `<div class="tile ${f.round ? "round" : ""}" role="button" tabindex="0" data-action="${action}" data-i="${i}" data-key="t-${esc(f.payload?.media_id || f.payload?.media_content_id || f.name)}" title="${esc(f.name)}">
+    return `<div class="tile ${f.round ? "round" : ""}" role="button" tabindex="0" data-action="${action}" data-i="${i}" data-key="t-${esc(f.key || f.name)}" title="${esc(f.name)}">
       <span class="cover">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<ha-icon icon="${f.icon || "mdi:music"}"></ha-icon>`}${f.canPlay ? play : ""}</span>
       <span class="tn">${esc(f.name)}</span>${f.sub && this._config.tile_subtitles !== false ? `<span class="ts ell">${esc(f.sub)}</span>` : ""}</div>`;
   }
 
-  /** A list row: tap opens or plays; ⋮ opens the queue menu for Music Assistant items. */
+  /** A list row: tap opens or plays; ⋮ opens the queue menu when the speaker has a queue. */
   _rowHtml(f) {
     const i = this._reg(f);
     const img = this._thumb(f.image);
-    const more = f.payload?.kind === "ma" ? `<button class="ib sm" data-action="more" data-i="${i}" aria-label="More"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>` : "";
+    const more = f.canPlay && this._canEnqueue(this._cur) ? `<button class="ib sm" data-action="more" data-i="${i}" aria-label="More"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>` : "";
     const tail = f.canExpand ? `<ha-icon icon="mdi:chevron-right"></ha-icon>` : "";
-    return `<div class="bitem" role="button" tabindex="0" data-action="item" data-i="${i}" data-key="r-${esc(f.payload?.media_id || f.payload?.media_content_id || f.name)}">
+    return `<div class="bitem" role="button" tabindex="0" data-action="item" data-i="${i}" data-key="r-${esc(f.key || f.name)}">
       <span class="thumb ${f.round ? "round" : ""}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<ha-icon icon="${f.icon || "mdi:music"}"></ha-icon>`}</span>
       <span class="info"><div class="n ell">${esc(f.name)}</div>${f.sub ? `<div class="s ell">${esc(f.sub)}</div>` : ""}</span>${more}${tail}</div>`;
   }
@@ -1333,37 +1220,46 @@ class SpeakerControlCard extends Base {
     return `<div class="grid ${style === "row" ? "row" : ""}"${gridStyle}>${items.map((f) => this._tileHtml(f, "item")).join("")}</div>`;
   }
 
-  _maNoteHtml(cur) {
-    if (this._isMa(cur.id)) return "";
-    return `<div class="note"><ha-icon icon="mdi:information-outline"></ha-icon><span>${esc(this._name(cur.id))} isn't a Music Assistant speaker. Choose one to play from your library.</span></div>`;
-  }
-
   _spinner() {
     return `<div class="empty"><div class="spin"></div></div>`;
   }
 
+  /** The selected speaker's integration. */
+  _platform(cur) {
+    return cur?.player?.platform || this._hass.entities?.[cur?.id]?.platform || "";
+  }
+
+  _canEnqueue(cur) {
+    return !!cur && supports(cur.st, F.MEDIA_ENQUEUE);
+  }
+
   /* ---------------- favorites ---------------- */
 
+  /**
+   * Speaker to read browse favorites from. Favorites don't follow the selected speaker:
+   * `favorites_source`, else the first Sonos speaker, else the selected speaker.
+   */
   _favSource(cur) {
     const c = this._config;
     if (c.favorites_browse === false) return null;
-    if (this._isMa(cur.id) && c.favorites_source == null) return "ma";
-    const src = c.favorites_source || cur.id;
-    const st = this._hass.states[src];
-    if (!st || !supports(st, F.BROWSE_MEDIA)) return null;
-    const plat = this._hass.entities?.[src]?.platform;
-    // Favorites from one integration only play on speakers of the same integration.
-    if (src !== cur.id && plat && plat !== cur.player?.platform) return null;
-    return src;
+    const ok = (id) => id && supports(this._hass.states[id], F.BROWSE_MEDIA);
+    if (c.favorites_source) return ok(c.favorites_source) ? c.favorites_source : null;
+    const sonos = this._players.find((p) => p.platform === "sonos" && ok(p.id));
+    if (sonos) return sonos.id;
+    return ok(cur.id) ? cur.id : null;
   }
 
   _favoritesHtml(cur) {
     const c = this._config;
-    const plat = cur.player?.platform;
     const blocks = [];
-    const custom = (c.favorites || [])
-      .map((f) => ({ name: f.name || "Favorite", image: f.image || "", icon: f.icon, canPlay: true, payload: favoritePayload(f, plat) }))
-      .filter((f) => f.payload);
+    const custom = (c.favorites || []).map((f) => ({
+      name: f.name || "Favorite",
+      key: `c-${f.name}`,
+      image: f.image || "",
+      icon: f.icon,
+      canPlay: true,
+      resolve: (plat) => favoritePayload(f, plat),
+    }));
     if (custom.length) blocks.push({ title: c.favorites_custom_title || "", items: custom });
     const src = this._favSource(cur);
     let status = "ok";
@@ -1371,7 +1267,7 @@ class SpeakerControlCard extends Base {
       const entry = this._fav.get(src);
       if (!entry) {
         status = "loading";
-        queueMicrotask(() => (src === "ma" ? this._loadMaFavorites() : this._loadFavorites(src)));
+        queueMicrotask(() => this._loadFavorites(src));
       } else {
         status = entry.status;
         for (const b of entry.blocks) blocks.push(b);
@@ -1391,36 +1287,12 @@ class SpeakerControlCard extends Base {
       h += `<div class="grid ${style}"${gridStyle}>${b.items.map((f) => this._tileHtml(f, "fav")).join("")}</div>`;
     }
     if (status === "loading" && !count) h += this._spinner();
-    else if (status === "error") h += `<div class="empty">Couldn't load favorites${src === "ma" ? " from Music Assistant" : ` from ${esc(this._name(src))}`}.</div>`;
+    else if (status === "error") h += `<div class="empty">Couldn't load favorites from ${esc(this._name(src))}.</div>`;
     else if (!count) {
-      const hint =
-        src === "ma"
-          ? "Mark playlists, albums, songs or stations as favorites (♥) in Music Assistant and they show up here."
-          : ECHO.has(plat)
-            ? `Echo devices can't list favorites; add them under <code>favorites:</code> with an <code>${esc(plat)}:</code> payload.`
-            : "Add favorites in the speaker's app, or under <code>favorites:</code> in the card.";
-      h += `<div class="empty"><ha-icon icon="mdi:star-off-outline"></ha-icon><div>No favorites yet.</div><div>${hint}</div></div>`;
+      h += `<div class="empty"><ha-icon icon="mdi:star-off-outline"></ha-icon><div>No favorites yet.</div>
+        <div>Add favorites in the Sonos app, or under <code>favorites:</code> in the card.</div></div>`;
     }
     return h;
-  }
-
-  async _loadMaFavorites() {
-    if (this._fav.has("ma")) return;
-    this._fav.set("ma", { status: "loading", blocks: [] });
-    try {
-      const entry = await this._maEntry();
-      const types = this._config.favorites_types?.length ? this._config.favorites_types : ["playlist", "album", "radio", "track", "artist", "podcast", "audiobook"];
-      const res = await Promise.all(
-        types.map((t) =>
-          this._maCall("get_library", { config_entry_id: entry, media_type: t, favorite: true, limit: 100, order_by: "name" }).catch(() => null),
-        ),
-      );
-      const blocks = types.map((t, k) => ({ title: MA_TYPES[t] || t, items: (res[k]?.items || []).map(fromMa) })).filter((b) => b.items.length);
-      this._fav.set("ma", { status: "ok", blocks });
-    } catch (e) {
-      this._fav.set("ma", { status: "error", blocks: [], error: e?.message });
-    }
-    this._render();
   }
 
   async _browseWs(entity, id, type) {
@@ -1432,28 +1304,27 @@ class SpeakerControlCard extends Base {
     return this._hass.callWS(msg);
   }
 
-  /** Card item from a media_player/browse_media child. */
-  _fromBrowse(x, ma) {
-    const item = {
+  /** Card item from a browse_media child. `origin` decides which speakers can play it. */
+  _fromBrowse(x, origin, src) {
+    const it = { id: x.media_content_id, type: x.media_content_type, name: x.title, origin };
+    return {
       name: x.title,
+      key: x.media_content_id,
       image: x.thumbnail || "",
       icon: CLASS_ICON[x.media_class] || (x.can_expand ? "mdi:folder-music" : "mdi:music"),
       canPlay: !!x.can_play,
       canExpand: !!x.can_expand,
       round: x.media_class === "artist",
-      browse: { media_content_id: x.media_content_id, media_content_type: x.media_content_type },
-      payload: { media_content_id: x.media_content_id, media_content_type: x.media_content_type },
+      src,
+      browse: { media_content_id: x.media_content_id, media_content_type: x.media_content_type, title: x.title },
+      resolve: (plat) => libraryPayload(it, plat),
     };
-    if (ma) {
-      item.payload = { kind: "ma", media_id: x.media_content_id };
-      if (MA_TYPES[x.media_content_type]) item.payload.media_type = x.media_content_type;
-    }
-    return item;
   }
 
   async _loadFavorites(src) {
     if (this._fav.has(src)) return;
     this._fav.set(src, { status: "loading", blocks: [] });
+    const origin = this._hass.entities?.[src]?.platform || "";
     try {
       const root = await this._browseWs(src);
       const node = (root.children || []).find((ch) => ch.media_content_type === "favorites" || /favou?rite/i.test(ch.title || ""));
@@ -1469,9 +1340,9 @@ class SpeakerControlCard extends Base {
         const subs = await Promise.all(
           folders.map((f) => this._browseWs(src, f.media_content_id, f.media_content_type).catch(() => ({ children: [] }))),
         );
-        if (loose.length) blocks.push({ title: "", items: loose.map((x) => this._fromBrowse(x)) });
+        if (loose.length) blocks.push({ title: "", items: loose.map((x) => this._fromBrowse(x, origin)) });
         subs.forEach((s, k) => {
-          const items = (s.children || []).filter((x) => x.can_play).map((x) => this._fromBrowse(x));
+          const items = (s.children || []).filter((x) => x.can_play).map((x) => this._fromBrowse(x, origin));
           if (items.length) blocks.push({ title: folders[k].title, items });
         });
       }
@@ -1482,169 +1353,101 @@ class SpeakerControlCard extends Base {
     this._render();
   }
 
-  /* ---------------- library (Music Assistant) ---------------- */
+  /* ---------------- library (music sources) ---------------- */
 
-  _libTypes() {
-    const t = this._config.library_types;
-    return Array.isArray(t) && t.length ? t.filter((x) => MA_TYPES[x]) : ["playlist", "album", "artist", "track", "radio"];
+  _sources() {
+    return librarySources(this._hass, this._config);
+  }
+
+  /** Browse a source: an entity's media browser or a Home Assistant media source. */
+  _libBrowse(src, target) {
+    if (src.entity) return target ? this._browseWs(src.entity, target.media_content_id, target.media_content_type) : this._browseWs(src.entity);
+    return this._hass.callWS({ type: "media_source/browse_media", media_content_id: target ? target.media_content_id : src.media_source });
   }
 
   _libraryHtml(cur) {
-    if (!this._hasMa()) return `<div class="empty"><ha-icon icon="mdi:bookshelf"></ha-icon><div>The library needs Music Assistant.</div></div>`;
-    const lib = this._lib;
-    const types = this._libTypes();
-    if (!types.includes(lib.type)) lib.type = types[0];
-    const key = `${lib.type}|${lib.order}|${lib.favorite}|${lib.q}`;
-    if (lib.key !== key) {
-      lib.key = key;
-      lib.items = [];
-      lib.done = false;
-      lib.error = null;
-      queueMicrotask(() => this._loadLibrary());
+    const srcs = this._sources();
+    if (!srcs.length) {
+      return `<div class="empty"><ha-icon icon="mdi:music-box-multiple-outline"></ha-icon><div>No music sources found.</div>
+        <div>Set up the Spotify or Radio Browser integration in Home Assistant, or add <code>sources:</code> to the card.</div></div>`;
     }
-    let h = `<div class="tabsrow">${types
-      .map((t) => `<button class="chip ${t === lib.type ? "on" : ""}" data-action="libtype" data-type="${t}">${MA_TYPES[t]}</button>`)
-      .join("")}</div>
-      <div class="tools"><label class="field"><ha-icon icon="mdi:filter-variant"></ha-icon>
-        <input type="search" data-action="libq" placeholder="Filter ${esc(MA_TYPES[lib.type].toLowerCase())}…" value="${esc(lib.q)}" autocomplete="off"></label>
-        <button class="ib ${lib.favorite ? "on" : ""}" data-action="libfav" title="Favorites only" aria-label="Favorites only"><ha-icon icon="${lib.favorite ? "mdi:heart" : "mdi:heart-outline"}"></ha-icon></button>
-        <select class="sel" data-action="liborder" aria-label="Sort">${MA_ORDER.map(([v, l]) => `<option value="${v}" ${v === lib.order ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
-    h += this._maNoteHtml(cur);
-    if (lib.error) return h + `<div class="empty">${esc(lib.error)}</div>`;
-    if (!lib.items.length) return h + (lib.loading || !lib.done ? this._spinner() : `<div class="empty">Nothing here${lib.q ? ` for “${esc(lib.q)}”` : ""}.</div>`);
-    h += this._itemsHtml(lib.items, { rows: lib.type === "track" });
-    if (!lib.done) h += `<div class="more">${lib.loading ? `<div class="spin"></div>` : `<button class="act" data-action="libmore">Show more</button>`}</div>`;
-    return h;
-  }
-
-  async _loadLibrary() {
-    const lib = this._lib;
-    if (lib.loading || lib.done) return;
-    const key = lib.key;
-    lib.loading = true;
-    this._render();
-    try {
-      const entry = await this._maEntry();
-      const data = { config_entry_id: entry, media_type: lib.type, limit: PAGE, offset: lib.items.length, order_by: lib.order };
-      if (lib.favorite) data.favorite = true;
-      if (lib.q) data.search = lib.q;
-      const r = await this._maCall("get_library", data);
-      if (lib.key !== key) return;
-      const items = (r?.items || []).map(fromMa);
-      lib.items = lib.items.concat(items);
-      lib.done = items.length < PAGE;
-    } catch (e) {
-      if (lib.key === key) lib.error = e?.message || "Couldn't load the library.";
-    } finally {
-      if (lib.key === key) lib.loading = false;
-      this._render();
+    let src = srcs.find((s) => s.key === this._libKey);
+    if (!src) {
+      src = srcs[0];
+      this._libKey = src.key;
     }
-  }
-
-  /* ---------------- search (Music Assistant) ---------------- */
-
-  _searchHtml(cur) {
-    if (!this._hasMa()) return `<div class="empty"><ha-icon icon="mdi:magnify"></ha-icon><div>Search needs Music Assistant.</div></div>`;
-    const s = this._search;
-    const types = ["all", "track", "artist", "album", "playlist", "radio"];
-    let h = `<div class="tools" style="padding-top:12px"><label class="field"><ha-icon icon="mdi:magnify"></ha-icon>
-      <input type="search" data-action="search" placeholder="Songs, artists, albums, playlists, radio…" value="${esc(s.q)}" autocomplete="off" enterkeyhint="search">
-      ${s.q ? `<button class="ib sm" data-action="searchclear" aria-label="Clear"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</label></div>
-      <div class="tabsrow" style="padding-top:8px">${types
-        .map((t) => `<button class="chip ${t === s.type ? "on" : ""}" data-action="searchtype" data-type="${t}">${t === "all" ? "All" : MA_TYPES[t]}</button>`)
+    let lib = this._libs.get(src.key);
+    if (!lib || lib.sig !== (src.entity || src.media_source)) {
+      lib = { sig: src.entity || src.media_source, path: [], node: null, loading: false, error: null };
+      this._libs.set(src.key, lib);
+      queueMicrotask(() => this._libOpen(src, null));
+    }
+    let h = "";
+    if (srcs.length > 1) {
+      h += `<div class="tabsrow">${srcs
+        .map(
+          (s) =>
+            `<button class="chip ${s.key === src.key ? "on" : ""}" data-action="libsrc" data-src="${esc(s.key)}"><ha-icon icon="${esc(s.icon)}"></ha-icon>${esc(s.name)}</button>`,
+        )
         .join("")}</div>`;
-    h += this._maNoteHtml(cur);
-    if (s.q.trim().length < 2) {
-      return h + `<div class="empty"><ha-icon icon="mdi:music-note-outline"></ha-icon><div>Search all your music services at once.</div></div>`;
     }
-    if (s.error) return h + `<div class="empty">${esc(s.error)}</div>`;
-    if (!s.res) return h + this._spinner();
-    const groups = [
-      ["track", s.res.tracks],
-      ["artist", s.res.artists],
-      ["album", s.res.albums],
-      ["playlist", s.res.playlists],
-      ["radio", s.res.radio],
-    ].filter(([t, list]) => (s.type === "all" || s.type === t) && Array.isArray(list) && list.length);
-    if (!groups.length) return h + (s.loading ? this._spinner() : `<div class="empty">No results for “${esc(s.q)}”.</div>`);
-    for (const [t, list] of groups) {
-      const items = list.map(fromMa);
-      if (s.type === "all") {
-        h += `<div class="fh"><span>${MA_TYPES[t]}</span>${list.length > 6 ? `<button class="act" data-action="searchtype" data-type="${t}">See all</button>` : ""}</div>`;
-        h += t === "track" ? this._itemsHtml(items.slice(0, 5), { rows: true }) : this._itemsHtml(items.slice(0, 12), { style: "row" });
-      } else {
-        h += this._itemsHtml(items, { rows: t === "track" });
-      }
+    const deep = lib.path.length > 0;
+    const title = deep ? lib.node?.title || lib.path[lib.path.length - 1].title : src.name;
+    h += `<div class="crumb">${deep ? `<button class="ib sm" data-action="lback" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
+      <span class="ct ell">${esc(title)}</span>
+      ${lib.path.length > 1 ? `<button class="ib sm" data-action="lhome" aria-label="${esc(src.name)}"><ha-icon icon="mdi:home-outline"></ha-icon></button>` : ""}</div>`;
+    if (lib.loading && !lib.node) return h + this._spinner();
+    if (lib.error) return h + `<div class="empty">${esc(lib.error)}</div>`;
+    const node = lib.node;
+    if (!node) return h + this._spinner();
+    if (deep && node.can_play) {
+      const it = this._reg(this._fromBrowse(node, src.origin, src.key));
+      h += `<div class="dbtns"><button class="pill main" data-action="play" data-i="${it}"><ha-icon icon="mdi:play"></ha-icon>Play</button>`;
+      if (supports(cur.st, F.SHUFFLE_SET)) h += `<button class="pill" data-action="shuffleplay" data-i="${it}"><ha-icon icon="mdi:shuffle"></ha-icon>Shuffle</button>`;
+      if (this._canEnqueue(cur)) h += `<button class="pill" data-action="more" data-i="${it}"><ha-icon icon="mdi:dots-horizontal"></ha-icon>More</button>`;
+      h += `</div>`;
     }
-    return h;
+    let items = (node.children || []).map((x) => this._fromBrowse(x, src.origin, src.key));
+    if (items.length > 12 || this._libQ) {
+      h += `<div class="tools"><label class="field"><ha-icon icon="mdi:filter-variant"></ha-icon>
+        <input type="search" data-action="libq" placeholder="Filter…" value="${esc(this._libQ)}" autocomplete="off">
+        ${this._libQ ? `<button class="ib sm" data-action="libqclear" aria-label="Clear"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</label></div>`;
+      const q = norm(this._libQ);
+      if (q) items = items.filter((x) => norm(x.name).includes(q));
+    }
+    if (!items.length) return h + `<div class="empty">${this._libQ ? `Nothing matches “${esc(this._libQ)}”.` : "Nothing here."}</div>`;
+    const tiles = items.filter((x) => x.image).length >= items.length / 2 && node.children_media_class !== "track";
+    return h + this._itemsHtml(items, { rows: !tiles });
   }
 
-  async _runSearch() {
-    const s = this._search;
-    const q = s.q.trim();
-    if (q.length < 2) return;
-    const seq = ++s.seq;
-    s.loading = true;
-    s.error = null;
+  /** Open `target` (a browse reference) in a source; null = the source's top level. */
+  async _libOpen(src, target, { back } = {}) {
+    const lib = this._libs.get(src.key);
+    if (!lib) return;
+    lib.loading = true;
+    lib.error = null;
+    this._libQ = "";
     this._render();
     try {
-      const entry = await this._maEntry();
-      const r = await this._maCall("search", { config_entry_id: entry, name: q, limit: Number(this._config.search_limit) || 20 });
-      if (seq !== s.seq) return;
-      s.res = r || {};
+      const node = await this._libBrowse(src, target);
+      if (this._libs.get(src.key) !== lib) return;
+      lib.node = node;
+      if (back) lib.path.pop();
+      else if (target) lib.path.push(target);
+      else lib.path = [];
     } catch (e) {
-      if (seq === s.seq) s.error = e?.message || "Search failed.";
-    } finally {
-      if (seq === s.seq) s.loading = false;
-      this._render();
+      if (this._libs.get(src.key) === lib) lib.error = e?.message || `Couldn't open ${src.name}.`;
     }
-  }
-
-  /* ---------------- detail (album / playlist / artist) ---------------- */
-
-  _openDetail(item, cur) {
-    const entity = item.payload?.kind === "ma" ? this._anyMa(cur) : cur.id;
-    const d = { item, entity, node: null, error: null };
-    this._detail.push(d);
+    lib.loading = false;
     this._render();
-    this._browseWs(entity, item.browse.media_content_id, item.browse.media_content_type)
-      .then((node) => (d.node = node))
-      .catch((e) => (d.error = e?.message || "Couldn't open this."))
-      .finally(() => this._render());
   }
 
-  _detailHtml(cur) {
-    const d = this._detail[this._detail.length - 1];
-    const it = d.item;
-    const i = this._reg(it);
-    const img = this._thumb(it.image || d.node?.thumbnail);
-    const isMa = it.payload?.kind === "ma";
-    let h = `<div class="overlay" data-key="detail-${this._detail.length}">
-      <div class="crumb"><button class="ib sm" data-action="dback" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button><span class="ct"></span>
-        ${this._detail.length > 1 ? `<button class="ib sm" data-action="dclose" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>
-      <div class="dhead"><div class="dcover ${it.round ? "round" : ""}">${img ? `<img src="${esc(img)}" alt="">` : `<ha-icon icon="${it.icon || "mdi:music"}"></ha-icon>`}</div>
-        <div style="min-width:0"><div class="dt">${esc(it.name)}</div>${it.sub ? `<div class="ds ell">${esc(it.sub)}</div>` : ""}
-        ${d.node?.children ? `<div class="ds">${d.node.children.length} ${d.node.children.length === 1 ? "item" : "items"}</div>` : ""}</div></div>`;
-    if (it.canPlay) {
-      h += `<div class="dbtns"><button class="pill main" data-action="play" data-i="${i}"><ha-icon icon="mdi:play"></ha-icon>Play</button>`;
-      if (isMa) {
-        h += `<button class="pill" data-action="shuffleplay" data-i="${i}"><ha-icon icon="mdi:shuffle"></ha-icon>Shuffle</button>`;
-        h += `<button class="pill" data-action="more" data-i="${i}"><ha-icon icon="mdi:dots-horizontal"></ha-icon>More</button>`;
-      }
-      h += `</div>`;
-      if (isMa) h += this._maNoteHtml(cur);
-    }
-    if (d.error) h += `<div class="empty">${esc(d.error)}</div>`;
-    else if (!d.node) h += this._spinner();
-    else {
-      const kids = (d.node.children || []).map((x) => this._fromBrowse(x, isMa));
-      if (!kids.length) h += `<div class="empty">Nothing in here.</div>`;
-      else {
-        const tiles = kids.every((k) => k.canExpand) && kids.filter((k) => k.image).length >= kids.length / 2;
-        h += this._itemsHtml(kids, { rows: !tiles });
-      }
-    }
-    return h + `</div>`;
+  _libBack(home) {
+    const src = this._sources().find((s) => s.key === this._libKey);
+    const lib = src && this._libs.get(src.key);
+    if (!lib) return;
+    if (home || lib.path.length <= 1) this._libOpen(src, null);
+    else this._libOpen(src, lib.path[lib.path.length - 2], { back: true });
   }
 
   /* ---------------- queue menu ---------------- */
@@ -1659,60 +1462,12 @@ class SpeakerControlCard extends Base {
       ["playnext", "mdi:playlist-play", "Play next"],
       ["enqueue", "mdi:playlist-plus", "Add to queue"],
       ["replace", "mdi:playlist-remove", "Replace queue"],
-      ["radio", "mdi:radio-tower", "Start radio"],
     ];
-    if (it.canExpand) opts.push(["open", "mdi:chevron-right", "Open"]);
     return `<div class="scrim" data-action="menuclose" data-key="menu"><div class="sheet" data-action="noop">
       <div class="sh"><span class="thumb ${it.round ? "round" : ""}">${img ? `<img src="${esc(img)}" alt="">` : `<ha-icon icon="${it.icon || "mdi:music"}"></ha-icon>`}</span>
-        <span class="info"><div class="n ell">${esc(it.name)}</div>${it.sub ? `<div class="s ell">${esc(it.sub)}</div>` : ""}</span></div>
+        <span class="info"><div class="n ell">${esc(it.name)}</div><div class="s ell">${esc(this._name(this._cur?.id))}</div></span></div>
       ${opts.map(([a, icon, label]) => `<button class="opt" data-action="m-${a}" data-i="${i}"><ha-icon icon="${icon}"></ha-icon>${label}</button>`).join("")}
     </div></div>`;
-  }
-
-  /* ---------------- browse ---------------- */
-
-  _browseHtml(cur) {
-    const st = cur.st;
-    if (!supports(st, F.BROWSE_MEDIA)) {
-      return `<div class="empty"><ha-icon icon="mdi:folder-off-outline"></ha-icon><div>${esc(this._name(cur.id))} can't be browsed from Home Assistant.</div>
-        ${ECHO.has(cur.player?.platform) ? `<div>Use favorites with an <code>${esc(cur.player.platform)}:</code> payload for Echo devices.</div>` : ""}</div>`;
-    }
-    if (!this._br || this._br.entity !== cur.id) {
-      this._br = { entity: cur.id, path: [], node: null, loading: false, error: null };
-      queueMicrotask(() => this._browseTo(cur.id, null));
-    }
-    const br = this._br;
-    const title = br.node?.title || "Library";
-    let h = `<div class="crumb">${br.path.length > 1 ? `<button class="ib sm" data-action="bback" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
-      <span class="ct ell">${esc(title)}</span>
-      ${br.path.length > 1 ? `<button class="ib sm" data-action="bhome" aria-label="Library"><ha-icon icon="mdi:home-outline"></ha-icon></button>` : ""}</div>`;
-    if (br.loading && !br.node) return h + this._spinner();
-    if (br.error) return h + `<div class="empty">${esc(br.error)}</div>`;
-    const isMa = this._isMa(cur.id);
-    const items = (br.node?.children || []).map((x) => ({ ...this._fromBrowse(x, isMa), viaBrowse: true }));
-    if (!items.length) return h + `<div class="empty">Nothing here.</div>`;
-    const tiles = items.filter((x) => x.image).length >= items.length / 2 && br.node?.children_media_class !== "track";
-    return h + this._itemsHtml(items, { rows: !tiles });
-  }
-
-  async _browseTo(entity, item, { back } = {}) {
-    const br = this._br;
-    if (!br || br.entity !== entity) return;
-    br.loading = true;
-    br.error = null;
-    this._render();
-    try {
-      const node = item ? await this._browseWs(entity, item.media_content_id, item.media_content_type) : await this._browseWs(entity);
-      if (this._br !== br) return;
-      br.node = node;
-      if (back) br.path.pop();
-      else if (item) br.path.push(item);
-      else br.path = [null];
-    } catch (e) {
-      if (this._br === br) br.error = e?.message || "Couldn't browse this speaker.";
-    }
-    br.loading = false;
-    this._render();
   }
 
   /* ---------------- events ---------------- */
@@ -1725,9 +1480,8 @@ class SpeakerControlCard extends Base {
         e.preventDefault();
         this._onClick(e);
       }
-      if (e.key === "Escape" && (this._menu || this._detail.length || this._picker)) {
+      if (e.key === "Escape" && (this._menu || this._picker)) {
         if (this._menu) this._menu = null;
-        else if (this._detail.length) this._detail.pop();
         else this._picker = false;
         this._render();
       }
@@ -1788,7 +1542,6 @@ class SpeakerControlCard extends Base {
       case "tab":
         this._tab = d.tab;
         this._picker = false;
-        this._detail = [];
         this._render();
         break;
       case "picker":
@@ -1848,9 +1601,6 @@ class SpeakerControlCard extends Base {
         if (ids.length) this._call("media_pause", { entity_id: ids });
         break;
       }
-      case "transfer":
-        this._transfer(cur.id, id);
-        break;
       case "groupedit":
         this._groupEdit = this._groupEdit === id ? null : id;
         this._render();
@@ -1882,9 +1632,9 @@ class SpeakerControlCard extends Base {
         break;
       case "item":
         if (!item) break;
-        if (item.canExpand) {
-          if (item.viaBrowse && !(item.payload?.kind === "ma" && MA_EXPANDABLE.has(item.payload.media_type))) this._browseTo(cur.id, item.browse);
-          else this._openDetail(item, cur);
+        if (item.canExpand && item.src) {
+          const src = this._sources().find((x) => x.key === item.src);
+          if (src) this._libOpen(src, item.browse);
         } else if (item.canPlay) this._playItem(item);
         break;
       case "play":
@@ -1908,103 +1658,52 @@ class SpeakerControlCard extends Base {
       case "m-play":
       case "m-playnext":
       case "m-enqueue":
-      case "m-replace":
-      case "m-radio":
-      case "m-open": {
+      case "m-replace": {
         const it = this._menu?.item || item;
         this._menu = null;
         this._render();
-        if (!it) break;
-        const opt = {
-          "m-play": { enqueue: "play" },
-          "m-playnext": { enqueue: "next" },
-          "m-enqueue": { enqueue: "add" },
-          "m-replace": { enqueue: "replace" },
-          "m-radio": { radio: true },
-        }[d.action];
-        if (d.action === "m-open") this._openDetail(it, cur);
-        else this._playItem(it, opt);
+        const enqueue = { "m-play": "play", "m-playnext": "next", "m-enqueue": "add", "m-replace": "replace" }[d.action];
+        if (it) this._playItem(it, { enqueue });
         break;
       }
-      case "dback":
-        this._detail.pop();
+      case "libsrc":
+        this._libKey = d.src;
+        this._libQ = "";
         this._render();
         break;
-      case "dclose":
-        this._detail = [];
-        this._render();
+      case "lback":
+        this._libBack(false);
         break;
-      case "libtype":
-        this._lib.type = d.type;
-        this._render();
+      case "lhome":
+        this._libBack(true);
         break;
-      case "libfav":
-        this._lib.favorite = !this._lib.favorite;
-        this._render();
-        break;
-      case "libmore":
-        this._loadLibrary();
-        break;
-      case "searchtype":
-        this._search.type = d.type;
-        this._render();
-        break;
-      case "searchclear":
+      case "libqclear":
         e.preventDefault();
-        Object.assign(this._search, { q: "", res: null, error: null, loading: false });
-        this._search.seq++;
+        this._libQ = "";
         this._render();
-        break;
-      case "bback": {
-        const path = this._br?.path || [];
-        const parent = path[path.length - 2];
-        if (path.length <= 2) this._browseTo(cur.id, null);
-        else this._browseTo(cur.id, parent, { back: true });
-        break;
-      }
-      case "bhome":
-        this._browseTo(cur.id, null);
         break;
       default:
         break;
     }
   }
 
-  async _transfer(from, to) {
-    try {
-      await this._hass.callService(MA, "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to });
-      this._select(to);
-      this._showToast(`Moved to ${this._name(to)}`);
-    } catch (e) {
-      this._showToast(e?.message || String(e), true);
-    }
-  }
-
   async _playItem(item, opts = {}) {
     const cur = this._cur;
-    const p = item?.payload;
-    if (!p || !cur) return;
+    if (!item || !cur) return;
+    const p = item.resolve ? item.resolve(this._platform(cur)) : item.payload;
+    if (!p) {
+      this._showToast(`${this._name(cur.id)} can't play “${item.name}”. Choose another speaker.`, true);
+      return;
+    }
     try {
-      if (p.kind === "ma") {
-        if (!this._isMa(cur.id)) {
-          this._showToast(`${this._name(cur.id)} isn't a Music Assistant speaker. Choose another one.`, true);
-          return;
-        }
-        if (opts.shuffle && supports(cur.st, F.SHUFFLE_SET) && !cur.st.attributes.shuffle) {
-          await this._hass.callService("media_player", "shuffle_set", { entity_id: cur.id, shuffle: true });
-        }
-        const data = { media_id: p.media_id };
-        if (p.media_type) data.media_type = p.media_type;
-        const enqueue = opts.enqueue || p.enqueue;
-        if (enqueue) data.enqueue = enqueue;
-        if (opts.radio || p.radio_mode) data.radio_mode = true;
-        await this._hass.callService(MA, "play_media", data, { entity_id: cur.id });
-      } else {
-        const data = { entity_id: cur.id, media_content_id: p.media_content_id, media_content_type: p.media_content_type };
-        if (opts.enqueue || p.enqueue) data.enqueue = opts.enqueue || p.enqueue;
-        await this._hass.callService("media_player", "play_media", data);
+      if (opts.shuffle && supports(cur.st, F.SHUFFLE_SET) && !cur.st.attributes.shuffle) {
+        await this._hass.callService("media_player", "shuffle_set", { entity_id: cur.id, shuffle: true });
       }
-      const verb = { next: "Playing next", add: "Added to the queue" }[opts.enqueue] || (opts.radio ? "Radio from" : "Playing");
+      const data = { entity_id: cur.id, media_content_id: p.media_content_id, media_content_type: p.media_content_type };
+      const enqueue = opts.enqueue || p.enqueue;
+      if (enqueue) data.enqueue = enqueue;
+      await this._hass.callService("media_player", "play_media", data);
+      const verb = { next: "Playing next", add: "Added to the queue" }[opts.enqueue] || "Playing";
       this._showToast(`${verb}: ${item.name} · ${this._name(cur.id)}`);
     } catch (e) {
       this._showToast(e?.message || String(e), true);
@@ -2028,17 +1727,9 @@ class SpeakerControlCard extends Base {
       );
       return;
     }
-    if (el.dataset.action === "search") {
-      this._search.q = el.value;
-      if (el.value.trim().length < 2) {
-        this._search.res = null;
-        this._search.seq++;
-        this._render();
-      }
-      this._debounce("search", 400, () => this._runSearch());
-    } else if (el.dataset.action === "libq") {
-      this._debounce("libq", 400, () => {
-        this._lib.q = el.value.trim();
+    if (el.dataset.action === "libq") {
+      this._debounce("libq", 250, () => {
+        this._libQ = el.value.trim();
         this._render();
       });
     }
@@ -2053,9 +1744,6 @@ class SpeakerControlCard extends Base {
       this._sendVolume(el);
     } else if (el.dataset.action === "source" && el.value) {
       this._call("select_source", { entity_id: el.dataset.id, source: el.value });
-    } else if (el.dataset.action === "liborder") {
-      this._lib.order = el.value;
-      this._render();
     }
   }
 
@@ -2083,17 +1771,16 @@ const LABELS = {
   layout: "Layout",
   player_style: "Player style",
   entities: "Speakers (empty = find them automatically)",
-  music_assistant_only: "Music Assistant speakers only",
   show_source: "Source picker in the player",
   platforms: "Integrations to find speakers from",
   exclude: "Leave out",
   sync_group: "Sync group (cards with the same name share the selected speaker)",
   background: "Background",
   accent: "Accent colour",
-  favorites_source: "Read favorites from (empty = Music Assistant / the selected speaker)",
+  sources: "Music sources in the library (empty = Spotify, Radio, Sonos when available)",
+  favorites_source: "Read favorites from (empty = your first Sonos speaker)",
   favorites_style: "Favorites style",
   favorites_columns: "Favorites columns (0 = automatic)",
-  library_types: "Library tabs",
   volumes_scope: "Volumes section shows",
   max_height: "Max height of lists in px (0 = none)",
 };
@@ -2117,7 +1804,6 @@ const SCHEMA = [
     type: "grid",
     name: "",
     schema: [
-      { name: "music_assistant_only", selector: { boolean: {} } },
       { name: "show_source", selector: { boolean: {} } },
     ],
   },
@@ -2129,7 +1815,6 @@ const SCHEMA = [
         multiple: true,
         custom_value: true,
         options: opt([
-          [MA, "Music Assistant"],
           ["sonos", "Sonos"],
           ["alexa_media", "Alexa Media Player"],
           ["alexa_devices", "Alexa Devices (official)"],
@@ -2141,7 +1826,21 @@ const SCHEMA = [
   { name: "exclude", selector: { entity: { multiple: true, filter: { domain: "media_player" } } } },
   { name: "sync_group", selector: { text: {} } },
   { name: "favorites_source", selector: { entity: { filter: { domain: "media_player" } } } },
-  { name: "library_types", selector: { select: { multiple: true, reorder: true, options: opt(Object.entries(MA_TYPES)) } } },
+  {
+    name: "sources",
+    selector: {
+      select: {
+        multiple: true,
+        reorder: true,
+        options: opt([
+          ["spotify", "Spotify"],
+          ["radio", "Radio (Radio Browser)"],
+          ["sonos", "Sonos library and favorites"],
+          ["media", "My media (Home Assistant)"],
+        ]),
+      },
+    },
+  },
   {
     type: "grid",
     name: "",
@@ -2197,7 +1896,7 @@ if (globalThis.customElements && !customElements.get(CARD)) {
   window.customCards.push({
     type: CARD,
     name: "Speaker Control Card",
-    description: "Music Assistant, Sonos, Echo and other speakers in one card: player, favorites, library, search, grouping and volumes. Split it across cards that share the selected speaker.",
+    description: "Sonos, Echo and other speakers in one card: player, favorites, a library of your music sources (Spotify, radio...), grouping and volumes. Split it across cards that share the selected speaker.",
     preview: true,
   });
   console.info(`%c SPEAKER-CONTROL-CARD %c ${VERSION} `, "background:#7c4dff;color:#fff", "background:#ddd;color:#000");

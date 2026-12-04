@@ -1,35 +1,44 @@
 # Speaker Control Card
 
-One Lovelace card for every speaker in Home Assistant, built around [Music Assistant](https://music-assistant.io/). It also works with Sonos, Echo devices (via [Alexa Media Player](https://github.com/alandtse/alexa_media_player)), Google Cast and any other `media_player`.
+One Lovelace card for every speaker in Home Assistant: Sonos, Echo devices (via [Alexa Media Player](https://github.com/alandtse/alexa_media_player)), Google Cast and any other `media_player`.
 
-Your whole music library lives on your dashboard: favorites, playlists, albums, artists, radio, search across all your music services, queue options and moving music between rooms. You don't need to open Music Assistant's own interface for any of it.
+Your music comes from **sources** that don't depend on the speaker: Spotify, internet radio, your Sonos favorites and library, your own media. Pick something, and it plays on the selected speaker. The speaker is just the output.
 
-Use it as one card with tabs, or split it into several cards: a big player, a favorites strip, a library, a search card. The cards stay in step: pick a speaker on one and every card with the same `sync_group` switches to it.
+Use it as one card with tabs, or split it into several cards: a big player, a favorites strip, a library, the speakers. The cards stay in step: pick a speaker on one and every card with the same `sync_group` switches to it.
 
 ## Features
 
 - **Player.**
   - Large artwork over a blurred copy of the cover, with an accent colour taken from the artwork.
-  - Title, artist and album, plus **Up next** from the Music Assistant queue.
-  - A progress bar you can tap to seek, and shuffle / previous / play / next / repeat.
-  - Volume with mute, and the speaker's sources.
-  - For a group, one slider moves the whole group and keeps the balance between speakers; the tune button opens a slider per speaker.
-  - There's also a `compact` style.
-- **Favorites.** Everything you've marked ♥ in Music Assistant: playlists, albums, radio, tracks, artists, podcasts. You can add your own favorites in YAML, also for speakers outside Music Assistant (Echo, Sonos favorites).
-- **Library** (Music Assistant).
-  - Playlists, albums, artists, tracks and radio, with a filter, a favorites-only toggle, sorting (A–Z, recently added, recently played, most played) and "Show more".
-  - Tap an album, playlist or artist to open it: **Play**, **Shuffle**, **More**, and the track list.
-  - ⋮ on any item: Play now, Play next, Add to queue, Replace queue, Start radio.
-- **Search** (Music Assistant). Search all your music services at once, with filter chips for tracks, artists, albums, playlists and radio.
+  - Title, artist and album, a progress bar you can tap to seek, and shuffle / previous / play / next / repeat.
+  - Volume with mute. For a group, one slider moves the whole group and keeps the balance between speakers; the tune button opens a slider per speaker.
+  - There's also a `compact` style. The artwork shrinks when the card has a fixed height.
+- **Favorites.** Your Sonos favorites (including Spotify, Apple Music or TuneIn items you saved in the Sonos app), plus your own favorites in YAML, for example for Echo devices. They don't change with the selected speaker.
+- **Library.** One chip per music source:
+  - **Spotify**: playlists, albums, artists, saved tracks and so on (needs Home Assistant's Spotify integration).
+  - **Radio**: thousands of internet stations by country, language or popularity (needs the Radio Browser integration).
+  - **Sonos**: Sonos favorites, Sonos playlists and the music library.
+  - **My media**: Home Assistant's own media folder (add it with `sources`).
+  - Open an album or playlist to see its tracks, with **Play**, **Shuffle** and, on Sonos, **More**: Play now, Play next, Add to queue, Replace queue.
+  - A filter box appears for long lists.
 - **Speakers.**
   - Every speaker or group, with what's playing and an equaliser while it plays.
-  - ⇄ moves the music from the selected speaker to another one; it uses Music Assistant's queue transfer, and the music keeps playing.
   - 🔗 opens grouping: tap speakers to join or leave, or use All / Ungroup.
   - "Pause all".
 - **Volumes.** Sliders for the selected group, or for all speakers.
-- **Browse.** The speaker's own media browser, for non-Music Assistant setups.
 - **Speaker bar.** Cards without a player show a slim bar on top with the selected speaker and a play/pause button. Tap it to switch speaker.
 - Follows your HA theme (light/dark), with the card version shown in the corner.
+
+### What plays where
+
+| Source | Sonos | Echo (Alexa Media Player) | Cast and others |
+|---|---|---|---|
+| Spotify | ✓ directly | ✓ Alexa searches Spotify for the name | – |
+| Radio | ✓ | ✓ Alexa searches TuneIn for the station | ✓ |
+| Sonos favorites / library | ✓ | – | – |
+| My media | ✓ | – | ✓ |
+
+When the selected speaker can't play something, the card says so instead of failing silently. For Echo devices, Spotify must be linked in the Alexa app.
 
 ## Install
 
@@ -46,9 +55,16 @@ While the repo is private, HACS needs a GitHub token with access to it. Otherwis
 2. Settings → Dashboards → ⋮ → **Resources** → add `/local/speaker-control-card.js` as a **JavaScript module**.
 3. Reload the browser.
 
+### Music sources
+
+- **Spotify**: Settings → Devices & services → Add integration → **Spotify**. It needs a Spotify Premium account.
+- **Radio**: Settings → Devices & services → Add integration → **Radio Browser**. There's nothing to configure.
+
+The card finds both by itself.
+
 ## Configuration
 
-With no options, the card finds your Music Assistant, Sonos and Alexa Media speakers. When Music Assistant also manages a Sonos or Echo, only the Music Assistant one is shown. With Music Assistant present, the tabs are Player, Favorites, Library, Search, Speakers and Volumes.
+With no options, the card finds your Sonos and Alexa speakers and your music sources. The tabs are Player, Favorites, Library, Speakers and Volumes.
 
 ```yaml
 type: custom:speaker-control-card
@@ -61,15 +77,15 @@ type: custom:speaker-control-card
 type: custom:speaker-control-card
 sections: [player]
 
-# Favorites, one swipeable row per type (shows the speaker bar on top)
+# Favorites, one swipeable row (shows the speaker bar on top)
 type: custom:speaker-control-card
 sections: [favorites]
 favorites_style: row
 
-# Library and search in one card with tabs
+# Library with Spotify and radio only
 type: custom:speaker-control-card
-sections: [library, search]
-max_height: 600
+sections: [library]
+sources: [spotify, radio]
 
 # Speakers + volumes, stacked
 type: custom:speaker-control-card
@@ -83,50 +99,65 @@ All of them share the selected speaker because they're in the same (default) `sy
 
 | Option | Default | |
 |---|---|---|
-| `sections` | automatic | Any of `player`, `favorites`, `library`, `search`, `speakers`, `volumes`, `browse`, in the order to show them. |
+| `sections` | `[player, favorites, library, speakers, volumes]` | Which sections to show, in this order. |
 | `layout` | `tabs` | `tabs`: one section at a time with a tab bar. `stack`: all sections below each other. |
 | `player_style` | `large` | `large` or `compact`. |
 | `entities` | — | List of speakers (`media_player.x` or `{entity, name}`). When empty, speakers are found from `platforms`. |
-| `music_assistant_only` | `false` | Only show Music Assistant speakers; Sonos/Echo/... entities are left out. Also a switch in the card editor. |
-| `platforms` | `[music_assistant, sonos, alexa_media, alexa_devices]` | Integrations to find speakers from. Use `[music_assistant]` to show only Music Assistant speakers. |
-| `dedupe` | `true` | Hide a Sonos/Echo/... speaker when Music Assistant has one with the same name, and an Alexa Devices Echo when Alexa Media Player has the same one. |
+| `platforms` | `[sonos, alexa_media, alexa_devices]` | Integrations to find speakers from. |
+| `dedupe` | `true` | Hide an Alexa Devices Echo when Alexa Media Player has the same one. |
 | `exclude` | — | Speakers to leave out. |
 | `sync_group` | `default` | Cards with the same value share the selected speaker. The choice is also remembered in the browser. |
+| `sources` | `[spotify, radio, sonos]` (those found) | Music sources in the library, see below. |
 | `background` | `artwork` | `artwork` (blurred cover behind the player) or `none`. |
 | `accent` | `artwork` | `artwork` (colour from the cover) or `theme` (your theme's primary colour). |
 | `show_header` | auto | Speaker bar above the sections; on by default when the card has no player. |
-| `show_up_next` | `true` | "Up next" line under the title (Music Assistant speakers). |
+| `show_source` | `false` | Speaker input picker (line-in, TV, ...) in the player. |
 | `favorites` | — | Your own favorites, see below. |
-| `favorites_types` | all | Music Assistant favorites to show, e.g. `[playlist, radio]`. |
-| `favorites_source` | automatic | Speaker to read browse favorites from (non-Music Assistant). |
+| `favorites_source` | first Sonos speaker | Speaker to read Sonos favorites from. |
 | `favorites_browse` | `true` | `false` = only show your own favorites. |
-| `favorites_style` | `grid` | `grid` or `row` (one horizontal, swipeable row per type). |
+| `favorites_style` | `grid` | `grid` or `row` (one horizontal, swipeable row). |
 | `favorites_columns` | auto | Fixed number of grid columns. |
 | `favorites_title` | `Favorites` | Heading text, or `false` to hide it. |
-| `library_types` | `[playlist, album, artist, track, radio]` | Library tabs; `podcast` and `audiobook` are also available. |
-| `search_limit` | `20` | Results per type in search. |
-| `tile_subtitles` | `true` | Artist/owner line under tiles. |
+| `tile_subtitles` | `true` | Subtitle line under tiles. |
 | `volumes_scope` | `group` | `group` (the selected group) or `all`. |
 | `max_height` | — | Max height in px for the sections; they scroll beyond it. |
-| `show_source` | `false` | Source picker (line-in, TV, ...) in the player. |
 | `compact_volume` | `true` | Volume slider in the compact player. |
-| `music_assistant_entry` | automatic | Music Assistant config entry id. Only needed if the card can't find it (see below). |
 | `title` | — | Card title. |
 
 Tile size and artwork size can be themed with `--sc-tile` (default 96px) and `--sc-art` (default 300px), e.g. via card-mod.
 
+### Music sources
+
+`sources` lists the chips in the library, in order:
+
+```yaml
+sources:
+  - spotify        # Home Assistant's Spotify integration
+  - radio          # Radio Browser
+  - sonos          # Sonos favorites, playlists and music library
+  - media          # Home Assistant's media folder ("My media")
+  - name: Plex     # any media player you can browse in Home Assistant
+    icon: mdi:plex
+    entity: media_player.plex_living_room
+  - name: Jazz radio   # a folder from Home Assistant's media sources
+    icon: mdi:saxophone
+    media_source: media-source://radio_browser/...
+```
+
+Items from another media player's library only play on speakers of that same integration.
+
 ### Your own favorites
 
-You can pin things that aren't Music Assistant favorites, or add favorites for speakers Music Assistant doesn't manage. Each favorite can carry one payload per integration. A tile only shows when the selected speaker has a payload it can play.
+Each favorite can carry one payload per integration. A favorite shows for every speaker. If the selected speaker has no payload it can play, tapping the favorite tells you so.
 
 ```yaml
 favorites:
   - name: Morning Jazz
     image: /local/covers/jazz.jpg              # optional
-    music_assistant:
-      uri: spotify://playlist/37i9dQZF1DXbITWG1ZJKYt
-      # media_type: playlist  enqueue: replace  radio_mode: true   (all optional)
-    alexa_media:                                # Echo devices outside Music Assistant
+    sonos:
+      media_content_id: "https://open.spotify.com/playlist/37i9dQZF1DXbITWG1ZJKYt"
+      media_content_type: playlist
+    alexa_media:
       media_content_id: "morning jazz playlist"
       media_content_type: AMAZON_MUSIC
   - name: Radio Paradise
@@ -136,18 +167,15 @@ favorites:
       media_content_type: music
 ```
 
-- Music Assistant URIs: open an item in Music Assistant and copy its URI, or use any provider URI like `spotify://...`, `library://album/12` or a stream URL.
 - `id` / `type` work as short names for `media_content_id` / `media_content_type`.
 - Alexa Media types include `AMAZON_MUSIC`, `SPOTIFY`, `TUNEIN`, `APPLE_MUSIC`, `routine`, `sequence` and `custom`.
 
 ## How it works
 
 - **Speakers.** They are found in the entity registry by integration. Groups come from each speaker's `group_members`, and controls go to the group leader.
-- **Library, search and favorites.** These use Music Assistant's Home Assistant actions: `music_assistant.get_library`, `music_assistant.search`, `music_assistant.get_queue` and `music_assistant.play_media` (with `enqueue` and `radio_mode`). Album, playlist and artist pages use `media_player/browse_media` on a Music Assistant speaker.
-- **Finding Music Assistant.** The library and search actions need Music Assistant's config entry id, which the card looks up for you. If that fails, for example for a non-admin user, the card shows a message. Then copy the id from Settings → Devices & services → Music Assistant (the long id in the URL) into `music_assistant_entry`.
-- **Moving music.** ⇄ uses `music_assistant.transfer_queue`.
+- **Library.** Spotify and Sonos are browsed with `media_player/browse_media` on the Spotify or Sonos entity. Radio and My media use `media_source/browse_media`. Playing an item is a `media_player.play_media` on the selected speaker, with `enqueue` for the queue menu.
+- **Spotify on Echo devices.** These get `media_content_type: SPOTIFY` with the item's name, so Alexa searches Spotify for it. Radio stations on Echo devices go the same way through TuneIn.
 - **Grouping.** Grouping uses `media_player.join` / `unjoin`, offered only between speakers of the same integration.
-- **Artwork.** Artwork comes straight from Music Assistant's image proxy. If you open Home Assistant over HTTPS but Music Assistant only serves HTTP, the browser may block those images.
 - **Shared speaker.** Cards share the selected speaker through a browser event and `localStorage`.
 
 ## Development
