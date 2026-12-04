@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 — 2026-12-04
+
+- The Library (music sources: Spotify, Radio, Sonos, My media) and its queue menu are removed again, together with the `sources` option. Favorites come from your Sonos speakers as before.
+- Default tabs: Player, Favorites, Speakers, Volumes. `library`, `browse` or `search` in `sections` are ignored.
+
 ## 0.5.1 — 2026-12-04
 
 - New `speaker_picker` option (also a switch in the editor): `false` hides the speaker button in the player. Choose the speaker on another card instead.
