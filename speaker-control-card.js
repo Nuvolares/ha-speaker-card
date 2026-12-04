@@ -10,7 +10,7 @@
  * media_source/browse_media.
  */
 
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -449,6 +449,7 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 /* large player */
 .player { padding: 14px 20px 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; container-type: inline-size; }
 .ptop { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+.ptop > .ib:only-child { margin-left: auto; }
 .art { height: min(100cqw, var(--sc-art, 300px)); width: auto; aspect-ratio: 1; min-height: 64px; border-radius: 18px; overflow: hidden; flex: 0 1 auto;
   box-shadow: 0 14px 36px rgba(0,0,0,.28), 0 2px 6px rgba(0,0,0,.12);
   background: color-mix(in srgb, var(--sc-accent) 18%, var(--sc-bg)); display: flex; align-items: center; justify-content: center; }
@@ -481,7 +482,7 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 
 /* compact player and header */
 .player.compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px; }
-.player.compact .art { width: 64px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+.player.compact .art { width: 64px; height: 64px; min-height: 0; flex: none; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
 .player.compact .art ha-icon { --mdc-icon-size: 30px; }
 .player.compact .meta { flex: 1; text-align: left; }
 .player.compact .meta .t { font-size: 1rem; }
@@ -960,7 +961,9 @@ class SpeakerControlCard extends Base {
     return PLATFORM_ICON[this._player(id)?.platform] || "mdi:speaker";
   }
 
+  /** Speaker pill in the player; `speaker_picker: false` hides it. */
   _whoHtml(cur) {
+    if (this._config.speaker_picker === false) return "";
     const extra = cur.group.members.length - 1;
     return `<button class="who" data-action="picker" title="Choose speaker"><ha-icon icon="${this._icon(cur.id)}"></ha-icon>
       <span class="ell">${esc(this._name(cur.id))}</span>${extra ? `<span class="badge">+${extra}</span>` : ""}
@@ -1074,7 +1077,7 @@ class SpeakerControlCard extends Base {
         ? `<button class="ib sm" data-action="power" data-id="${id}" aria-label="Turn off"><ha-icon icon="mdi:power"></ha-icon></button>`
         : "";
     let h = `<div class="player large">
-      <div class="ptop">${this._whoHtml(cur)}${power}</div>
+      ${this._whoHtml(cur) || power ? `<div class="ptop">${this._whoHtml(cur)}${power}</div>` : ""}
       ${this._artHtml(st, this._icon(id))}
       <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>`;
     if (st.state === "off" && supports(st, F.TURN_ON)) {
@@ -1771,6 +1774,7 @@ const LABELS = {
   layout: "Layout",
   player_style: "Player style",
   entities: "Speakers (empty = find them automatically)",
+  speaker_picker: "Speaker picker in the player",
   show_source: "Source picker in the player",
   platforms: "Integrations to find speakers from",
   exclude: "Leave out",
@@ -1804,6 +1808,7 @@ const SCHEMA = [
     type: "grid",
     name: "",
     schema: [
+      { name: "speaker_picker", selector: { boolean: {} } },
       { name: "show_source", selector: { boolean: {} } },
     ],
   },
@@ -1885,7 +1890,7 @@ class SpeakerControlCardEditor extends Base {
     }
     this._form.hass = this._hass;
     this._form.schema = SCHEMA;
-    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", ...this._config };
+    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, ...this._config };
   }
 }
 

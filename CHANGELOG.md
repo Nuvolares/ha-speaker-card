@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 — 2026-12-04
+
+- New `speaker_picker` option (also a switch in the editor): `false` hides the speaker button in the player. Choose the speaker on another card instead.
+- Fix: the compact player's cover was stretched since 0.4.1.
+
 ## 0.5.0 — 2026-12-04
 
 - Music Assistant support is removed. The `music_assistant_only`, `show_up_next`, `library_types`, `favorites_types`, `search_limit` and `music_assistant_entry` options are gone, and so are the Search section and queue transfer.

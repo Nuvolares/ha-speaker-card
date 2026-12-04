@@ -142,3 +142,12 @@ test("compact player, empty state, no sources", () => {
   const n = card({ sections: ["library"], sources: ["spotify"] }, null, hass);
   assert.ok(n._html(n._cur).includes("No music sources found"));
 });
+
+test("speaker_picker: false hides the speaker pill in the player", () => {
+  for (const player_style of ["large", "compact"]) {
+    const on = card({ sections: ["player"], player_style });
+    assert.ok(on._html(on._cur).includes('class="who"'), player_style);
+    const off = card({ sections: ["player"], player_style, speaker_picker: false });
+    assert.ok(!off._html(off._cur).includes('class="who"'), player_style);
+  }
+});

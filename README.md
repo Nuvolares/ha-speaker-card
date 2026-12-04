@@ -111,6 +111,7 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `background` | `artwork` | `artwork` (blurred cover behind the player) or `none`. |
 | `accent` | `artwork` | `artwork` (colour from the cover) or `theme` (your theme's primary colour). |
 | `show_header` | auto | Speaker bar above the sections; on by default when the card has no player. |
+| `speaker_picker` | `true` | Speaker button in the player. `false` hides it; choose the speaker on another card of the same `sync_group`. |
 | `show_source` | `false` | Speaker input picker (line-in, TV, ...) in the player. |
 | `favorites` | — | Your own favorites, see below. |
 | `favorites_source` | first Sonos speaker | Speaker to read Sonos favorites from. |
