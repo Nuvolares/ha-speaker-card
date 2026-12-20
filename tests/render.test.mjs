@@ -179,3 +179,29 @@ test("0.8.2: favorites_hide drops favorites by name, case-insensitive", () => {
   assert.ok(html.includes("Jazz"));
   assert.ok(!html.includes(">Favorite<") && !/old radio/i.test(html));
 });
+
+test("0.9.0: favorites_spotify adds the Spotify playlists browsed through the Sonos speaker", async () => {
+  const c = card({ sections: ["favorites"], favorites_spotify: true }, "media_player.kitchen");
+  const tree = {
+    "": { children: [
+      { title: "Favorites", media_content_type: "favorites", media_content_id: "", can_expand: true },
+      { title: "Me", media_content_type: "spotify://library", media_content_id: "spotify://acc", can_expand: true } ] },
+    "favorites|": { children: [] },
+    "spotify://library|spotify://acc": { children: [
+      { title: "Playlists", media_content_type: "spotify://current_user_playlists", media_content_id: "spotify://acc/current_user_playlists", can_expand: true } ] },
+    "spotify://current_user_playlists|spotify://acc/current_user_playlists": { children: [
+      { title: "Gym", media_content_type: "spotify://playlist", media_content_id: "spotify://acc/spotify:playlist:1", can_play: true, thumbnail: "https://i/1.jpg" },
+      { title: "  ", media_content_type: "spotify://playlist", media_content_id: "spotify://acc/spotify:playlist:2", can_play: true } ] },
+  };
+  c._hass.callWS = async (m) => tree[m.media_content_type == null ? "" : `${m.media_content_type}|${m.media_content_id}`] || { children: [] };
+  await c._loadFavorites("media_player.kitchen");
+  const e = c._fav.get("media_player.kitchen");
+  assert.equal(e.status, "ok");
+  assert.equal(e.blocks[0].title, "Spotify playlists");
+  assert.deepEqual(e.blocks[0].items.map((i) => i.name), ["Gym", "Spotify playlist"]);
+  assert.deepEqual(e.blocks[0].items[0].resolve("sonos"), { media_content_id: "spotify://acc/spotify:playlist:1", media_content_type: "spotify://playlist" });
+  const off = card({ sections: ["favorites"] }, "media_player.kitchen");
+  off._hass.callWS = c._hass.callWS;
+  await off._loadFavorites("media_player.kitchen");
+  assert.equal(off._fav.get("media_player.kitchen").blocks.length, 0);
+});

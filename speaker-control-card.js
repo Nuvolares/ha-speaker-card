@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.8.2";
+const VERSION = "0.9.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -1266,7 +1266,21 @@ class SpeakerControlCard extends Base {
           if (items.length) blocks.push({ title: folders[k].title, items });
         });
       }
-      this._fav.set(src, { status: node ? "ok" : "none", blocks });
+      if (this._config.favorites_spotify) {
+        const accounts = (root.children || []).filter((ch) => String(ch.media_content_type || "").startsWith("spotify://library"));
+        for (const acc of accounts) {
+          const lib = await this._browseWs(src, acc.media_content_id, acc.media_content_type).catch(() => ({ children: [] }));
+          const pl = (lib.children || []).find((ch) => String(ch.media_content_type || "").endsWith("current_user_playlists"));
+          if (!pl) continue;
+          const list = await this._browseWs(src, pl.media_content_id, pl.media_content_type).catch(() => ({ children: [] }));
+          const items = (list.children || [])
+            .filter((x) => x.can_play)
+            .map((x) => ({ ...x, title: String(x.title || "").trim() || "Spotify playlist" }))
+            .map((x) => this._fromBrowse(x, origin));
+          if (items.length) blocks.push({ title: accounts.length > 1 ? `Spotify · ${acc.title}` : "Spotify playlists", items });
+        }
+      }
+      this._fav.set(src, { status: node || blocks.length ? "ok" : "none", blocks });
     } catch (e) {
       this._fav.set(src, { status: "error", blocks: [], error: e?.message });
     }
@@ -1519,6 +1533,7 @@ const LABELS = {
   accent: "Accent colour",
   favorites_source: "Read favorites from (empty = your first Sonos speaker)",
   favorites_hide: "Hide these favorites (names)",
+  favorites_spotify: "Show my Spotify playlists (through the Sonos speaker)",
   favorites_style: "Favorites style",
   favorites_columns: "Favorites columns (0 = automatic)",
   volumes_scope: "Volumes section shows",
@@ -1573,6 +1588,7 @@ const SCHEMA = [
   { name: "exclude", selector: { entity: { multiple: true, filter: { domain: "media_player" } } } },
   { name: "sync_group", selector: { text: {} } },
   { name: "favorites_source", selector: { entity: { filter: { domain: "media_player" } } } },
+  { name: "favorites_spotify", selector: { boolean: {} } },
   { name: "favorites_hide", selector: { text: { multiple: true } } },
   {
     type: "grid",

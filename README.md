@@ -73,6 +73,7 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `layout` | `tabs` | `tabs`: one section at a time with a tab bar. `stack`: all sections below each other. |
 | `player_style` | `large` | `large`, `full` (artwork fills the whole card, controls on top) or `compact`. |
 | `link_button` | `true` | Link button in the player that opens "Play in more rooms". |
+| `favorites_spotify` | `false` | Add your Spotify playlists (read through the Sonos speaker) to Favorites. |
 | `favorites_hide` | — | List of favorite names to leave out. |
 | `default_artwork` | — | Image URL shown as the artwork when the selected speaker has no picture. |
 | `entities` | — | List of speakers (`media_player.x` or `{entity, name}`). When empty, speakers are found from `platforms`. |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 — 2026-12-19
+
+- New `favorites_spotify: true` (also a switch in the editor): the Favorites section adds your Spotify playlists, read through the Sonos speaker (needs the Spotify integration in Home Assistant and Spotify linked in the Sonos app). They play on the selected Sonos speaker; `favorites_hide` works for them too.
+
 ## 0.8.2 — 2026-12-19
 
 - New `favorites_hide`: names of favorites to leave out (also in the editor), e.g. an empty Sonos playlist that sits in the Sonos favorites and can't play.
