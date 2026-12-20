@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0 — 2026-12-19
+
+- The Edit button in Favorites (0.10.0) is gone again, and so is `favorites_hide_sections`. Instead, the card settings have **Favorites: sections to show, in this order** (`favorites_sections`): pick Spotify playlists, Sonos playlists, Radio stations, Sonos favorites or My favorites and drag them into order. Empty = all, as the speaker lists them.
+- The Favorites tab and heading take the name of the one section shown (e.g. "Spotify playlists", with the Spotify icon), or `favorites_title` (now also in the editor).
+
 ## 0.10.0 — 2026-12-19
 
 - **Edit** in the Favorites section: switch whole sections on or off (e.g. Sonos Playlists, Radio, Spotify playlists). Done saves the choice into the dashboard (`favorites_hide_sections`), so every screen shows the same; it can also be set in the card editor.

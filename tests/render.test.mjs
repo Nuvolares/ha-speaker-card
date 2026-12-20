@@ -206,31 +206,31 @@ test("0.9.0: favorites_spotify adds the Spotify playlists browsed through the So
   assert.equal(off._fav.get("media_player.kitchen").blocks.length, 0);
 });
 
-test("0.10.0: Favorites Edit hides whole sections and saves the choice into the dashboard", async () => {
-  const conf = { type: "custom:speaker-control-card", sections: ["favorites"], favorites_browse: false,
-    favorites: [{ name: "Jazz", media_content_id: "y", media_content_type: "music" }] };
-  const c = card(conf, "media_player.kitchen");
-  // pretend the speaker gave us Radio + Spotify blocks
-  c._favSource = () => "media_player.kitchen";
-  c._fav.set("media_player.kitchen", { status: "ok", blocks: [
+test("0.11.0: favorites_sections picks and orders the sections; tab and heading are named after it", () => {
+  const blocks = () => [
     { title: "Radio", items: [{ name: "CNN", key: "r1", canPlay: true, resolve: () => null }] },
-    { title: "Spotify playlists", items: [{ name: "Gym", key: "s1", canPlay: true, resolve: () => null }] } ] });
+    { title: "Playlists", items: [{ name: "Country Mix", key: "p1", canPlay: true, resolve: () => null }] },
+    { title: "Spotify playlists", items: [{ name: "Gym", key: "s1", canPlay: true, resolve: () => null }] } ];
+  const mk = (extra) => {
+    const c = card({ sections: ["favorites", "speakers"], ...extra }, "media_player.kitchen");
+    c._favSource = () => "media_player.kitchen";
+    c._fav.set("media_player.kitchen", { status: "ok", blocks: blocks() });
+    return c;
+  };
+  let c = mk({});
   let html = c._html(c._cur);
-  assert.ok(html.includes('data-action="favedit"') && html.includes("CNN") && html.includes("Gym"));
-  c._favEdit = true;
+  assert.ok(html.indexOf("CNN") < html.indexOf("Gym"), "default: speaker order");
+  assert.ok(html.includes("<span>Favorites</span>"));
+  c = mk({ favorites_sections: ["Spotify playlists", "Playlists"] });
   html = c._html(c._cur);
-  assert.ok(html.includes("Show in Favorites") && html.includes('data-action="favsec"'));
-  assert.deepEqual(c._favSecs, ["My favorites", "Radio", "Spotify playlists"]);
-  const dash = { views: [{ sections: [{ cards: [{ ...conf }, { type: "tile", entity: "x" }] }] }] };
-  let saved = null;
-  c._hass.callWS = async (m) => (m.type === "lovelace/config" ? structuredClone(dash) : ((saved = m), null));
-  c._favEdit = false;
-  await c._saveFavSections(["Radio", "My favorites"]);
-  assert.deepEqual(saved.config.views[0].sections[0].cards[0].favorites_hide_sections, ["Radio", "My favorites"]);
-  assert.equal(saved.url_path, null);
-  c._fav.set("media_player.kitchen", { status: "ok", blocks: [
-    { title: "Radio", items: [{ name: "CNN", key: "r1", canPlay: true, resolve: () => null }] },
-    { title: "Spotify playlists", items: [{ name: "Gym", key: "s1", canPlay: true, resolve: () => null }] } ] });
+  assert.ok(html.indexOf("Gym") < html.indexOf("Country Mix") && !html.includes("CNN"));
+  assert.ok(html.includes("<span>Favorites</span>"), "two sections keep the generic name");
+  c = mk({ favorites_sections: ["Spotify playlists"] });
   html = c._html(c._cur);
-  assert.ok(html.includes("Gym") && !html.includes("CNN") && !html.includes("Jazz"));
+  assert.ok(html.includes("Gym") && !html.includes("Country Mix"));
+  assert.ok(html.includes('icon="mdi:spotify"></ha-icon><span>Spotify playlists</span>'), "tab named + icon");
+  assert.ok(!html.includes(">Favorites<"));
+  c = mk({ favorites_sections: ["spotify playlists"], favorites_title: "Music" });
+  html = c._html(c._cur);
+  assert.ok(html.includes("<span>Music</span>") && html.includes("Gym"));
 });

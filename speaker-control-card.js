@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.10.0";
+const VERSION = "0.11.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -49,6 +49,14 @@ const SECTION_ICON = {
   speakers: "mdi:speaker-multiple",
   favorites: "mdi:star-outline",
   volumes: "mdi:tune-vertical",
+};
+/** Favorites sections a Sonos speaker (and this card) lists, as shown in the card editor. */
+const FAV_SECTION_LABEL = {
+  "Spotify playlists": "Spotify playlists",
+  Playlists: "Sonos playlists",
+  Radio: "Radio stations",
+  "Sonos favorites": "Sonos favorites",
+  "My favorites": "My favorites",
 };
 const PLATFORM_ICON = {
   sonos: "mdi:speaker",
@@ -228,13 +236,6 @@ export function favoritePayload(item, platform) {
  * What to send to media_player.play_media for a browsed favorite {id, type, origin} on a
  * speaker of `platform`: favorites only play on speakers of the integration they come from.
  */
-/** JSON with sorted object keys, to compare card configs regardless of key order. */
-export function stableJson(v) {
-  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
-  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(",")}}`;
-  return JSON.stringify(v);
-}
-
 export function browsePayload(item, platform) {
   if (!item || !item.origin || item.origin !== platform) return null;
   return { media_content_id: item.id, media_content_type: item.type };
@@ -605,7 +606,6 @@ class SpeakerControlCard extends Base {
 
   setConfig(config) {
     if (!config) throw new Error("Invalid configuration");
-    this._raw = config;
     let sections = null;
     if (config.sections?.length) {
       sections = [...new Set(config.sections)].filter((s) => SECTIONS.includes(s));
@@ -859,7 +859,7 @@ class SpeakerControlCard extends Base {
       out += `<nav class="tabs${c.tabs_background === "transparent" ? " clear" : ""}">${secs
         .map(
           (s) =>
-            `<button class="tab ${s === this._tab ? "on" : ""}" data-action="tab" data-tab="${s}" data-key="tab-${s}"><ha-icon icon="${SECTION_ICON[s]}"></ha-icon><span>${SECTION_LABEL[s]}</span></button>`,
+            `<button class="tab ${s === this._tab ? "on" : ""}" data-action="tab" data-tab="${s}" data-key="tab-${s}"><ha-icon icon="${s === "favorites" ? this._favIcon() : SECTION_ICON[s]}"></ha-icon><span>${esc(s === "favorites" ? this._favLabel() : SECTION_LABEL[s])}</span></button>`,
         )
         .join("")}</nav>`;
     }
@@ -1177,6 +1177,27 @@ class SpeakerControlCard extends Base {
     return ok(cur.id) ? cur.id : null;
   }
 
+  /** `favorites_sections`: which sections show, in this order (empty = all, as the speaker lists them). */
+  _favOrder() {
+    const l = this._config.favorites_sections;
+    return Array.isArray(l) && l.length ? l.map(String) : null;
+  }
+
+  /** Name of the favorites tab and heading: `favorites_title`, else the one chosen section, else "Favorites". */
+  _favLabel() {
+    const t = this._config.favorites_title;
+    if (typeof t === "string" && t.trim()) return t.trim();
+    const o = this._favOrder();
+    return o && o.length === 1 ? FAV_SECTION_LABEL[o[0]] || o[0] : SECTION_LABEL.favorites;
+  }
+
+  _favIcon() {
+    const o = this._favOrder();
+    if (o && o.length && o.every((x) => /spotify/i.test(x))) return "mdi:spotify";
+    if (o && o.length && o.every((x) => /radio/i.test(x))) return "mdi:radio";
+    return SECTION_ICON.favorites;
+  }
+
   _favoritesHtml(cur) {
     const c = this._config;
     const blocks = [];
@@ -1204,9 +1225,10 @@ class SpeakerControlCard extends Base {
     const hide = new Set((Array.isArray(c.favorites_hide) ? c.favorites_hide : []).map((n) => String(n).trim().toLowerCase()));
     if (hide.size) for (const b of blocks) b.items = b.items.filter((f) => !hide.has(String(f.name || "").trim().toLowerCase()));
     const allBlocks = blocks.filter((b) => b.items.length);
-    const hiddenSecs = new Set(Array.isArray(c.favorites_hide_sections) ? c.favorites_hide_sections : []);
-    if (this._favEdit) return this._favEditHtml(allBlocks, hiddenSecs);
-    blocks.splice(0, blocks.length, ...allBlocks.filter((b) => !hiddenSecs.has(b.title)));
+    const order = this._favOrder();
+    const lc = (t) => String(t || "").trim().toLowerCase();
+    const shown = order ? order.map((t) => allBlocks.find((b) => lc(b.title) === lc(t))).filter(Boolean) : allBlocks;
+    blocks.splice(0, blocks.length, ...shown);
     const count = blocks.reduce((s, b) => s + b.items.length, 0);
     const style = c.favorites_style === "row" ? "row" : "grid";
     const cols = Number(c.favorites_columns) > 0 ? `grid-template-columns:repeat(${Number(c.favorites_columns)},minmax(0,1fr))` : "grid-template-columns:repeat(auto-fill,minmax(var(--sc-tile,96px),1fr))";
@@ -1214,14 +1236,14 @@ class SpeakerControlCard extends Base {
     let h =
       c.favorites_title === false
         ? ""
-        : `<div class="shead"><span>${esc(c.favorites_title || "Favorites")}</span><span>${allBlocks.length > 1 ? `<button class="act" data-action="favedit">Edit</button>` : ""}${src ? `<button class="act" data-action="favrefresh" data-id="${src}">Refresh</button>` : ""}</span></div>`;
+        : `<div class="shead"><span>${esc(this._favLabel())}</span>${src ? `<button class="act" data-action="favrefresh" data-id="${src}">Refresh</button>` : ""}</div>`;
     for (const b of blocks) {
       if (!b.items.length) continue;
       if (b.title && blocks.length > 1) h += `<div class="fh">${esc(b.title)}</div>`;
       h += `<div class="grid ${style}"${gridStyle}>${b.items.map((f) => this._tileHtml(f, "fav")).join("")}</div>`;
     }
     if (!count && allBlocks.length) {
-      h += `<div class="empty"><ha-icon icon="mdi:eye-off-outline"></ha-icon><div>All sections are hidden.</div><div>Tap Edit to choose what to show.</div></div>`;
+      h += `<div class="empty"><ha-icon icon="mdi:eye-off-outline"></ha-icon><div>None of the chosen sections has anything to show.</div></div>`;
       return h;
     }
     if (status === "loading" && !count) h += this._spinner();
@@ -1231,55 +1253,6 @@ class SpeakerControlCard extends Base {
         <div>Add favorites in the Sonos app, or under <code>favorites:</code> in the card.</div></div>`;
     }
     return h;
-  }
-
-  /** Edit mode: one switch per favorites section; Done saves the choice into the dashboard. */
-  _favEditHtml(blocks, hidden) {
-    this._favSecs = blocks.map((b) => b.title);
-    const rows = blocks
-      .map((b, i) => {
-        const on = !hidden.has(b.title);
-        return `<button class="spk" data-action="favsec" data-n="${i}" role="switch" aria-checked="${on}">
-          <span class="thumb"><ha-icon icon="${on ? "mdi:eye" : "mdi:eye-off-outline"}"></ha-icon></span>
-          <span class="info"><div class="n ell">${esc(b.title)}</div><div class="s ell">${b.items.length} ${b.items.length === 1 ? "item" : "items"} · ${on ? "shown" : "hidden"}</div></span>
-          <ha-icon icon="${on ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}" style="color:${on ? "var(--sc-accent)" : "var(--sc-muted)"}"></ha-icon></button>`;
-      })
-      .join("");
-    return `<div class="shead"><span>Show in Favorites</span><button class="act" data-action="favdone">Done</button></div>
-      <div class="list">${rows}</div>`;
-  }
-
-  /** Save `favorites_hide_sections` into this card's entry in the dashboard (falls back to this view only). */
-  async _saveFavSections(list) {
-    const key = "favorites_hide_sections";
-    const raw = { ...(this._raw || {}) };
-    this.setConfig(list.length ? { ...raw, [key]: list } : (({ [key]: _, ...rest }) => rest)(raw));
-    const norm = (o) => {
-      const { [key]: _, ...rest } = o || {};
-      return stableJson(rest);
-    };
-    const want = norm(raw);
-    try {
-      const seg = (globalThis.location?.pathname || "").split("/")[1] || "";
-      const url_path = !seg || seg === "lovelace" ? null : seg;
-      const cfg = await this._hass.callWS({ type: "lovelace/config", url_path });
-      const hits = [];
-      const walk = (x) => {
-        if (Array.isArray(x)) x.forEach(walk);
-        else if (x && typeof x === "object") {
-          if (x.type === `custom:${CARD}` && norm(x) === want) hits.push(x);
-          for (const v of Object.values(x)) if (v && typeof v === "object") walk(v);
-        }
-      };
-      walk(cfg);
-      if (hits.length !== 1) throw new Error(hits.length ? "more than one matching card" : "card not found in this dashboard");
-      if (list.length) hits[0][key] = list;
-      else delete hits[0][key];
-      await this._hass.callWS({ type: "lovelace/config/save", url_path, config: cfg });
-      this._showToast("Saved");
-    } catch (e) {
-      this._showToast(`Shown here, but not saved to the dashboard (${e?.message || e}). Set it in the card editor.`, true);
-    }
   }
 
   async _browseWs(entity, id, type) {
@@ -1502,24 +1475,6 @@ class SpeakerControlCard extends Base {
       case "fav":
         if (item) this._playItem(item);
         break;
-      case "favedit":
-        this._favEdit = true;
-        this._render();
-        break;
-      case "favsec": {
-        const name = this._favSecs?.[Number(d.n)];
-        if (name == null) break;
-        const set = new Set(Array.isArray(this._config.favorites_hide_sections) ? this._config.favorites_hide_sections : []);
-        if (set.has(name)) set.delete(name);
-        else set.add(name);
-        this._config = { ...this._config, favorites_hide_sections: [...set] };
-        this._render();
-        break;
-      }
-      case "favdone":
-        this._favEdit = false;
-        this._saveFavSections(Array.isArray(this._config.favorites_hide_sections) ? this._config.favorites_hide_sections : []);
-        break;
       case "favrefresh":
         this._fav.delete(id);
         this._render();
@@ -1616,7 +1571,8 @@ const LABELS = {
   accent: "Accent colour",
   favorites_source: "Read favorites from (empty = your first Sonos speaker)",
   favorites_hide: "Hide these favorites (names)",
-  favorites_hide_sections: "Hide these Favorites sections (e.g. Radio, Playlists, Spotify playlists)",
+  favorites_sections: "Favorites: sections to show, in this order (empty = all)",
+  favorites_title: "Favorites: name of the tab and heading (empty = automatic)",
   favorites_spotify: "Show my Spotify playlists (through the Sonos speaker)",
   favorites_style: "Favorites style",
   favorites_columns: "Favorites columns (0 = automatic)",
@@ -1674,7 +1630,11 @@ const SCHEMA = [
   { name: "favorites_source", selector: { entity: { filter: { domain: "media_player" } } } },
   { name: "favorites_spotify", selector: { boolean: {} } },
   { name: "favorites_hide", selector: { text: { multiple: true } } },
-  { name: "favorites_hide_sections", selector: { text: { multiple: true } } },
+  {
+    name: "favorites_sections",
+    selector: { select: { multiple: true, reorder: true, custom_value: true, options: opt(Object.entries(FAV_SECTION_LABEL)) } },
+  },
+  { name: "favorites_title", selector: { text: {} } },
   {
     type: "grid",
     name: "",
