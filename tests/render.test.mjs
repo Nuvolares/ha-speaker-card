@@ -145,3 +145,29 @@ test("0.7.1: no controls while the default picture stands in for an idle speaker
   const n = card({ sections: ["player"] }, "media_player.bath");
   assert.ok(n._html(n._cur).includes('data-action="playpause"'), "without a default picture nothing changes");
 });
+
+test("0.8.0: link button in the player opens the room chips", () => {
+  const c = card({ sections: ["player"], speaker_picker: false }, "media_player.bath");
+  let html = c._html(c._cur);
+  assert.ok(html.includes('data-action="link"'));
+  assert.ok(!html.includes('data-key="link"'));
+  c._link = true;
+  html = c._html(c._cur);
+  assert.ok(html.includes('data-key="link"') && html.includes('class="chips panel"'));
+  assert.ok(html.includes('data-action="member" data-leader="media_player.bath" data-id="media_player.kitchen"'));
+  const off = card({ sections: ["player"], link_button: false }, "media_player.bath");
+  assert.ok(!off._html(off._cur).includes('data-action="link"'));
+  const echo = card({ sections: ["player"] }, "media_player.echo");
+  assert.ok(!echo._html(echo._cur).includes('data-action="link"'), "no grouping support, no button");
+});
+
+test("0.8.0: the link button sits in the control row, also when resting", () => {
+  const c = card({ sections: ["player"] }, "media_player.kitchen");
+  const html = c._html(c._cur);
+  const ctl = html.slice(html.indexOf('<div class="ctl">'));
+  assert.ok(ctl.indexOf('data-action="repeat"') < ctl.indexOf('data-action="link"'));
+  assert.ok(html.includes('class="ib on" data-action="link"'), "lit while grouped");
+  const r = card({ sections: ["player"], default_artwork: "/d.jpg" }, "media_player.bath");
+  const rh = r._html(r._cur);
+  assert.ok(rh.includes('data-action="link"') && !rh.includes('data-action="playpause"'));
+});

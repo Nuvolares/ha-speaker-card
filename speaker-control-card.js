@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.7.2";
+const VERSION = "0.8.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -541,6 +541,7 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .empty code { font-size: .8rem; }
 .spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--sc-track); border-top-color: var(--sc-accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.chips.panel { padding: 10px 16px 16px; }
 .toast { position: absolute; left: 12px; right: 12px; bottom: 64px; z-index: 9; padding: 10px 14px; border-radius: 12px; font-size: .85rem;
   background: var(--primary-text-color); color: var(--sc-bg); box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .18s ease; }
 .toast.err { background: var(--error-color, #db4437); color: #fff; }
@@ -692,6 +693,7 @@ class SpeakerControlCard extends Base {
   _select(id) {
     this._sel = id;
     this._groupEdit = null;
+    this._link = false;
     this._showMembers = false;
     writeStored(this._group, id);
     window.dispatchEvent(new CustomEvent(BUS, { detail: { group: this._group, id, from: this } }));
@@ -854,6 +856,11 @@ class SpeakerControlCard extends Base {
         <button class="ib sm" data-action="picker" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
         ${this._speakerList(cur, true)}</div>`;
     }
+    if (this._link && !this._picker && this._shows("player")) {
+      out += `<div class="overlay" data-key="link"><div class="shead"><span>Play in more rooms</span>
+        <button class="ib sm" data-action="link" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
+        ${this._chipsHtml(cur.group).replace('class="chips"', 'class="chips panel"')}</div>`;
+    }
     if (this._toast) out += `<div class="toast ${this._toast.err ? "err" : ""}" data-key="toast">${esc(this._toast.msg)}</div>`;
     return out;
   }
@@ -899,6 +906,13 @@ class SpeakerControlCard extends Base {
     return "mdi:play";
   }
 
+  /** "Play in more rooms" button, shown with the player's buttons when the speaker can group. */
+  _linkHtml(cur) {
+    if (this._config.link_button === false || !this._canGroup(cur.id) || !this._candidates(cur.id).length) return "";
+    const n = cur.group.members.length - 1;
+    return `<button class="ib ${this._link || n ? "on" : ""}" data-action="link" aria-label="Play in more rooms" title="Play in more rooms"><ha-icon icon="mdi:link-variant"></ha-icon></button>`;
+  }
+
   _ctlHtml(cur, big) {
     const { st, id } = cur;
     const a = st.attributes;
@@ -915,6 +929,7 @@ class SpeakerControlCard extends Base {
       const icon = r === "one" ? "mdi:repeat-once" : r === "all" ? "mdi:repeat" : "mdi:repeat-off";
       h += `<button class="ib ${r !== "off" ? "on" : ""}" data-action="repeat" data-id="${id}" aria-label="Repeat"><ha-icon icon="${icon}"></ha-icon></button>`;
     }
+    if (big) h += this._linkHtml(cur);
     return `<div class="ctl">${h}</div>`;
   }
 
@@ -1007,6 +1022,8 @@ class SpeakerControlCard extends Base {
       h += `<button class="power" data-action="power" data-id="${id}"><ha-icon icon="mdi:power"></ha-icon>Turn on</button>`;
     } else if (st.state !== "unavailable" && !resting) {
       h += this._progHtml(st, true) + this._ctlHtml(cur, true) + this._mainVolHtml(cur) + this._sourceHtml(st);
+    } else if (resting && this._linkHtml(cur)) {
+      h += `<div class="ctl">${this._linkHtml(cur)}</div>`;
     }
     return h + `</div>`;
   }
@@ -1314,6 +1331,12 @@ class SpeakerControlCard extends Base {
         break;
       case "picker":
         this._picker = !this._picker;
+        this._link = false;
+        this._render();
+        break;
+      case "link":
+        this._link = !this._link;
+        this._picker = false;
         this._render();
         break;
       case "select":
@@ -1495,6 +1518,7 @@ const LABELS = {
   max_height: "Max height of lists in px (0 = none)",
   tabs_background: "Tab bar background",
   default_artwork: "Picture when a speaker has no artwork (image URL)",
+  link_button: "Link button in the player (play in more rooms)",
 };
 
 const opt = (pairs) => pairs.map(([value, label]) => ({ value, label }));
@@ -1520,6 +1544,7 @@ const SCHEMA = [
     schema: [
       { name: "speaker_picker", selector: { boolean: {} } },
       { name: "show_source", selector: { boolean: {} } },
+      { name: "link_button", selector: { boolean: {} } },
     ],
   },
   { name: "entities", selector: { entity: { multiple: true, filter: { domain: "media_player" } } } },
@@ -1585,7 +1610,7 @@ class SpeakerControlCardEditor extends Base {
     }
     this._form.hass = this._hass;
     this._form.schema = SCHEMA;
-    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, tabs_background: "solid", ...this._config };
+    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, link_button: true, tabs_background: "solid", ...this._config };
   }
 }
 

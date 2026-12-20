@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 — 2026-12-19
+
+- New link button in the player's button row (after repeat; lit while other rooms are joined): it opens "Play in more rooms" with the same room buttons as in Speakers (add or remove rooms, All, Ungroup). Turn it off with `link_button: false` (also a switch in the editor).
+
 ## 0.7.2 — 2026-12-19
 
 - The version label in the card's bottom corner is gone (the version still shows in the browser console).
