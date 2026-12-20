@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 — 2026-12-19
+
+- The version label in the card's bottom corner is gone (the version still shows in the browser console).
+
 ## 0.7.1 — 2026-12-19
 
 - While the `default_artwork` picture stands in (the speaker has no artwork and is neither playing nor paused), the player hides its controls, progress and volume and shows just the picture, speaker and name.

@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.7.1";
+const VERSION = "0.7.2";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -353,7 +353,6 @@ ha-card { position: relative; overflow: hidden; height: 100%; display: flex; fle
   background: linear-gradient(180deg, color-mix(in srgb, var(--sc-bg) 45%, transparent) 0%, color-mix(in srgb, var(--sc-bg) 80%, transparent) 55%, var(--sc-bg) 100%); }
 .veil.on { opacity: 1; }
 .root { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.ver { position: absolute; right: 10px; bottom: 1px; font-size: .55rem; opacity: .35; z-index: 2; pointer-events: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -753,7 +752,7 @@ class SpeakerControlCard extends Base {
     if (!this._hass || !this._config) return;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
-      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="bg"></div><div class="veil"></div><div class="root"></div><div class="ver">v${VERSION}</div></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="bg"></div><div class="veil"></div><div class="root"></div></ha-card>`;
       this._bind();
     }
     const cur = this._prepare();
