@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — 2026-12-19
+
+- New `favorites_hide`: names of favorites to leave out (also in the editor), e.g. an empty Sonos playlist that sits in the Sonos favorites and can't play.
+- When a favorite can't play, the message now names the favorite and the speaker.
+
 ## 0.8.1 — 2026-12-19
 
 - "Play in more rooms" no longer covers the player with a plain grey page: the artwork stays visible behind it, blurred and darkened.

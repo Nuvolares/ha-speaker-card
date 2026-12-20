@@ -171,3 +171,11 @@ test("0.8.0: the link button sits in the control row, also when resting", () => 
   const rh = r._html(r._cur);
   assert.ok(rh.includes('data-action="link"') && !rh.includes('data-action="playpause"'));
 });
+
+test("0.8.2: favorites_hide drops favorites by name, case-insensitive", () => {
+  const c = card({ sections: ["favorites"], favorites_browse: false, favorites_hide: ["favorite", " Old Radio "],
+    favorites: [{ name: "Favorite", media_content_id: "x", media_content_type: "music" }, { name: "Jazz", media_content_id: "y", media_content_type: "music" }, { name: "old radio", media_content_id: "z", media_content_type: "music" }] });
+  const html = c._html(c._cur);
+  assert.ok(html.includes("Jazz"));
+  assert.ok(!html.includes(">Favorite<") && !/old radio/i.test(html));
+});

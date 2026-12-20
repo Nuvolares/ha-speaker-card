@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.8.1";
+const VERSION = "0.8.2";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -1193,6 +1193,8 @@ class SpeakerControlCard extends Base {
         for (const b of entry.blocks) blocks.push(b);
       }
     }
+    const hide = new Set((Array.isArray(c.favorites_hide) ? c.favorites_hide : []).map((n) => String(n).trim().toLowerCase()));
+    if (hide.size) for (const b of blocks) b.items = b.items.filter((f) => !hide.has(String(f.name || "").trim().toLowerCase()));
     const count = blocks.reduce((s, b) => s + b.items.length, 0);
     const style = c.favorites_style === "row" ? "row" : "grid";
     const cols = Number(c.favorites_columns) > 0 ? `grid-template-columns:repeat(${Number(c.favorites_columns)},minmax(0,1fr))` : "grid-template-columns:repeat(auto-fill,minmax(var(--sc-tile,96px),1fr))";
@@ -1449,7 +1451,7 @@ class SpeakerControlCard extends Base {
       const verb = { next: "Playing next", add: "Added to the queue" }[opts.enqueue] || "Playing";
       this._showToast(`${verb}: ${item.name} · ${this._name(cur.id)}`);
     } catch (e) {
-      this._showToast(e?.message || String(e), true);
+      this._showToast(`Couldn't play “${item.name}” on ${this._name(cur.id)}: ${e?.message || e}`, true);
     }
   }
 
@@ -1516,6 +1518,7 @@ const LABELS = {
   background: "Background",
   accent: "Accent colour",
   favorites_source: "Read favorites from (empty = your first Sonos speaker)",
+  favorites_hide: "Hide these favorites (names)",
   favorites_style: "Favorites style",
   favorites_columns: "Favorites columns (0 = automatic)",
   volumes_scope: "Volumes section shows",
@@ -1570,6 +1573,7 @@ const SCHEMA = [
   { name: "exclude", selector: { entity: { multiple: true, filter: { domain: "media_player" } } } },
   { name: "sync_group", selector: { text: {} } },
   { name: "favorites_source", selector: { entity: { filter: { domain: "media_player" } } } },
+  { name: "favorites_hide", selector: { text: { multiple: true } } },
   {
     type: "grid",
     name: "",
