@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0 — 2026-12-19
+
+- **Edit** in the Favorites section: switch whole sections on or off (e.g. Sonos Playlists, Radio, Spotify playlists). Done saves the choice into the dashboard (`favorites_hide_sections`), so every screen shows the same; it can also be set in the card editor.
+- Sonos favorites outside a folder now show under "Sonos favorites", and `favorites:` from YAML under "My favorites" (unless `favorites_custom_title` is set), so every section has a name.
+
 ## 0.9.0 — 2026-12-19
 
 - New `favorites_spotify: true` (also a switch in the editor): the Favorites section adds your Spotify playlists, read through the Sonos speaker (needs the Spotify integration in Home Assistant and Spotify linked in the Sonos app). They play on the selected Sonos speaker; `favorites_hide` works for them too.
