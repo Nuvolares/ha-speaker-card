@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — 2026-12-19
+
+- New player style **Artwork fills the card** (`player_style: full`): the artwork covers the whole card and the title, progress, controls and volume sit on top of it, with a shade so they stay readable.
+- New `default_artwork` (image URL): shown as the artwork, and used for the blurred background, when the selected speaker has no picture (nothing playing, TV, line-in).
+- New `tabs_background: transparent`: the tab bar (Player, Favorites, Speakers, Volumes) no longer paints the card colour, so a transparent card (card-mod) stays transparent at the bottom too. Card-mod can also set `--speaker-card-tabs-background` on `ha-card` for any colour.
+
 ## 0.6.0 — 2026-12-04
 
 - The Library (music sources: Spotify, Radio, Sonos, My media) and its queue menu are removed again, together with the `sources` option. Favorites come from your Sonos speakers as before.

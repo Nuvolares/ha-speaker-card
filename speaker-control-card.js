@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -414,6 +414,25 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--sc-
 .srcsel, .sel { font: inherit; font-size: .85rem; color: var(--primary-text-color); background: var(--sc-soft); border: 0; border-radius: 10px; padding: 8px 10px; }
 .srcsel { align-self: stretch; }
 
+/* full player: the artwork fills the whole card, controls sit on top of it */
+.sec.fill { flex: 1 1 auto; overflow: hidden; }
+.player.full { position: relative; flex: 1 1 auto; min-height: 0; justify-content: flex-end; gap: 12px; padding: 16px 24px 20px;
+  --primary-text-color: #fff; --secondary-text-color: rgba(255,255,255,.8); --sc-muted: rgba(255,255,255,.8);
+  --sc-track: rgba(255,255,255,.3); --sc-soft: rgba(255,255,255,.16); color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.45); }
+.player.full > * { position: relative; z-index: 1; }
+.player.full > .fart { position: absolute; inset: 0; z-index: 0; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--sc-accent) 30%, #111); }
+.fart img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fart ha-icon { --mdc-icon-size: 120px; color: #fff; opacity: .35; }
+.fart::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 40%, rgba(0,0,0,.55) 70%, rgba(0,0,0,.8) 100%); }
+.player.full .ptop { margin-bottom: auto; }
+.player.full .meta { text-align: left; }
+.player.full .meta .t { font-size: 1.6rem; }
+.player.full .vol, .player.full .prog { max-width: 640px; }
+.player.full .ctl { align-self: center; }
+.player.full .who { background: rgba(0,0,0,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+
 /* compact player and header */
 .player.compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px; }
 .player.compact .art { width: 64px; height: 64px; min-height: 0; flex: none; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
@@ -509,7 +528,9 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .fh { padding: 10px 16px 0; font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--sc-muted); font-weight: 600;
   display: flex; justify-content: space-between; align-items: center; }
 /* misc */
-.tabs { display: flex; flex: none; border-top: 1px solid var(--sc-line); padding: 4px 6px 12px; margin-top: auto; position: relative; z-index: 1; background: color-mix(in srgb, var(--sc-bg) 70%, transparent); }
+.tabs { display: flex; flex: none; border-top: 1px solid var(--sc-line); padding: 4px 6px 12px; margin-top: auto; position: relative; z-index: 1;
+  background: var(--speaker-card-tabs-background, color-mix(in srgb, var(--sc-bg) 70%, transparent)); }
+.tabs.clear { background: var(--speaker-card-tabs-background, transparent); }
 .tab { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 2px; border-radius: 10px; font-size: .64rem; color: var(--sc-muted); transition: color .2s; }
 .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab ha-icon { --mdc-icon-size: 22px; }
@@ -683,6 +704,11 @@ class SpeakerControlCard extends Base {
     return a.entity_picture_local || a.entity_picture || "";
   }
 
+  /** Artwork of the selected speaker, or the card's `default_artwork` when it has none. */
+  _cover(st) {
+    return this._art(st) || String(this._config?.default_artwork || "");
+  }
+
   /** Browse thumbnails under /api/ need a signed URL. */
   _thumb(url) {
     if (!url) return "";
@@ -747,8 +773,9 @@ class SpeakerControlCard extends Base {
 
   _paint(cur) {
     const card = this.shadowRoot.querySelector("ha-card");
-    const art = cur ? this._art(cur.st) : "";
-    const showBg = this._config.background === "artwork" && !!art && this._shows("player") && !this._picker;
+    const art = cur ? this._cover(cur.st) : "";
+    const full = this._config.player_style === "full";
+    const showBg = this._config.background === "artwork" && !full && !!art && this._shows("player") && !this._picker;
     const bg = this.shadowRoot.querySelector(".bg");
     if (showBg && bg.dataset.url !== art) {
       bg.style.backgroundImage = `url("${art.replace(/"/g, "%22")}")`;
@@ -810,10 +837,13 @@ class SpeakerControlCard extends Base {
     if (header) out += this._headerHtml(cur);
     const style = c.max_height ? ` style="max-height:${Number(c.max_height)}px"` : "";
     out += visible
-      .map((s) => `<div class="sec ${s === "player" ? "" : "scroll"}" data-key="sec-${s}"${s === "player" ? "" : style}>${this._sectionHtml(s, cur)}</div>`)
+      .map((s) => {
+        const cls = s !== "player" ? "scroll" : c.player_style === "full" ? "fill" : "";
+        return `<div class="sec ${cls}" data-key="sec-${s}"${s === "player" ? "" : style}>${this._sectionHtml(s, cur)}</div>`;
+      })
       .join("");
     if (c.layout !== "stack" && secs.length > 1) {
-      out += `<nav class="tabs">${secs
+      out += `<nav class="tabs${c.tabs_background === "transparent" ? " clear" : ""}">${secs
         .map(
           (s) =>
             `<button class="tab ${s === this._tab ? "on" : ""}" data-action="tab" data-tab="${s}" data-key="tab-${s}"><ha-icon icon="${SECTION_ICON[s]}"></ha-icon><span>${SECTION_LABEL[s]}</span></button>`,
@@ -832,7 +862,7 @@ class SpeakerControlCard extends Base {
   _sectionHtml(s, cur) {
     switch (s) {
       case "player":
-        return this._config.player_style === "compact" ? this._compactHtml(cur) : this._playerHtml(cur);
+        return this._config.player_style === "compact" ? this._compactHtml(cur) : this._playerHtml(cur, this._config.player_style === "full");
       case "speakers":
         return this._speakersHtml(cur);
       case "favorites":
@@ -951,11 +981,11 @@ class SpeakerControlCard extends Base {
   }
 
   _artHtml(st, icon) {
-    const art = this._art(st);
+    const art = this._cover(st);
     return `<div class="art">${art ? `<img src="${esc(art)}" alt="">` : `<ha-icon icon="${icon}"></ha-icon>`}</div>`;
   }
 
-  _playerHtml(cur) {
+  _playerHtml(cur, full = false) {
     const { st, id } = cur;
     const off = ["off", "unavailable"].includes(st.state);
     const m = this._meta(st);
@@ -963,9 +993,14 @@ class SpeakerControlCard extends Base {
       supports(st, F.TURN_OFF) && !off
         ? `<button class="ib sm" data-action="power" data-id="${id}" aria-label="Turn off"><ha-icon icon="mdi:power"></ha-icon></button>`
         : "";
-    let h = `<div class="player large">
+    const art = this._cover(st);
+    const pic = full
+      ? `<div class="fart">${art ? `<img src="${esc(art)}" alt="">` : `<ha-icon icon="${this._icon(id)}"></ha-icon>`}</div>`
+      : this._artHtml(st, this._icon(id));
+    let h = `<div class="player large${full ? " full" : ""}">
+      ${full ? pic : ""}
       ${this._whoHtml(cur) || power ? `<div class="ptop">${this._whoHtml(cur)}${power}</div>` : ""}
-      ${this._artHtml(st, this._icon(id))}
+      ${full ? "" : pic}
       <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>`;
     if (st.state === "off" && supports(st, F.TURN_ON)) {
       h += `<button class="power" data-action="power" data-id="${id}"><ha-icon icon="mdi:power"></ha-icon>Turn on</button>`;
@@ -989,7 +1024,7 @@ class SpeakerControlCard extends Base {
     const { st, id } = cur;
     const m = this._meta(st);
     const extra = cur.group.members.length - 1;
-    const art = this._art(st);
+    const art = this._cover(st);
     return `<div class="hdr" data-key="hdr"><button class="pick" data-action="picker" title="Choose speaker">
       <span class="thumb">${art ? `<img src="${esc(art)}" alt="">` : `<ha-icon icon="${this._icon(id)}"></ha-icon>`}${st.state === "playing" ? `<span class="eq"><i></i><i></i><i></i></span>` : ""}</span>
       <span class="info"><span class="n ell" style="display:block">${esc(this._name(id))}${extra ? ` <span class="badge">+${extra}</span>` : ""}</span>
@@ -1457,6 +1492,8 @@ const LABELS = {
   favorites_columns: "Favorites columns (0 = automatic)",
   volumes_scope: "Volumes section shows",
   max_height: "Max height of lists in px (0 = none)",
+  tabs_background: "Tab bar background",
+  default_artwork: "Picture when a speaker has no artwork (image URL)",
 };
 
 const opt = (pairs) => pairs.map(([value, label]) => ({ value, label }));
@@ -1469,11 +1506,13 @@ const SCHEMA = [
     name: "",
     schema: [
       { name: "layout", selector: { select: { mode: "dropdown", options: opt([["tabs", "Tabs"], ["stack", "All sections stacked"]]) } } },
-      { name: "player_style", selector: { select: { mode: "dropdown", options: opt([["large", "Large"], ["compact", "Compact"]]) } } },
+      { name: "player_style", selector: { select: { mode: "dropdown", options: opt([["large", "Large"], ["full", "Artwork fills the card"], ["compact", "Compact"]]) } } },
       { name: "background", selector: { select: { mode: "dropdown", options: opt([["artwork", "Blurred artwork"], ["none", "Plain"]]) } } },
       { name: "accent", selector: { select: { mode: "dropdown", options: opt([["artwork", "From artwork"], ["theme", "Theme colour"]]) } } },
+      { name: "tabs_background", selector: { select: { mode: "dropdown", options: opt([["solid", "Card colour"], ["transparent", "Transparent"]]) } } },
     ],
   },
+  { name: "default_artwork", selector: { text: { type: "url" } } },
   {
     type: "grid",
     name: "",
@@ -1545,7 +1584,7 @@ class SpeakerControlCardEditor extends Base {
     }
     this._form.hass = this._hass;
     this._form.schema = SCHEMA;
-    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, ...this._config };
+    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, tabs_background: "solid", ...this._config };
   }
 }
 

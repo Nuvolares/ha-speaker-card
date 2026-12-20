@@ -112,3 +112,25 @@ test("speaker_picker: false hides the speaker pill in the player", () => {
     assert.ok(!off._html(off._cur).includes('class="who"'), player_style);
   }
 });
+
+test("0.7.0: default artwork fills in for a speaker without a picture; full style puts it behind the controls", () => {
+  const c = card({ sections: ["player"], player_style: "full", default_artwork: "/api/image/serve/abc/original" }, "media_player.bath");
+  const html = c._html(c._cur);
+  assert.ok(html.includes('class="player large full"'));
+  assert.ok(html.includes('class="sec fill"'));
+  assert.ok(html.includes('<div class="fart"><img src="/api/image/serve/abc/original"'));
+  assert.ok(!html.includes('class="art"'), "no square artwork in the full style");
+  const k = card({ sections: ["player"], player_style: "full", default_artwork: "/x.jpg" }, "media_player.kitchen");
+  assert.ok(k._html(k._cur).includes("media_player_proxy"), "real artwork wins over the default");
+  const plain = card({ sections: ["player"] }, "media_player.bath");
+  const ph = plain._html(plain._cur);
+  assert.ok(ph.includes('class="art"><ha-icon'), "no default: the icon as before");
+  assert.ok(!ph.includes("full"));
+});
+
+test("0.7.0: tabs_background transparent marks the tab bar clear", () => {
+  const c = card({ sections: ["favorites", "speakers"], tabs_background: "transparent" });
+  assert.ok(c._html(c._cur).includes('<nav class="tabs clear">'));
+  const d = card({ sections: ["favorites", "speakers"] });
+  assert.ok(d._html(d._cur).includes('<nav class="tabs">'));
+});

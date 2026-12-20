@@ -71,13 +71,15 @@ All of them share the selected speaker because they're in the same (default) `sy
 |---|---|---|
 | `sections` | `[player, favorites, speakers, volumes]` | Which sections to show, in this order. |
 | `layout` | `tabs` | `tabs`: one section at a time with a tab bar. `stack`: all sections below each other. |
-| `player_style` | `large` | `large` or `compact`. |
+| `player_style` | `large` | `large`, `full` (artwork fills the whole card, controls on top) or `compact`. |
+| `default_artwork` | — | Image URL shown as the artwork when the selected speaker has no picture. |
 | `entities` | — | List of speakers (`media_player.x` or `{entity, name}`). When empty, speakers are found from `platforms`. |
 | `platforms` | `[sonos, alexa_media, alexa_devices]` | Integrations to find speakers from. |
 | `dedupe` | `true` | Hide an Alexa Devices Echo when Alexa Media Player has the same one. |
 | `exclude` | — | Speakers to leave out. |
 | `sync_group` | `default` | Cards with the same value share the selected speaker. The choice is also remembered in the browser. |
 | `background` | `artwork` | `artwork` (blurred cover behind the player) or `none`. |
+| `tabs_background` | `solid` | `transparent` lets a transparent card stay transparent under the tab bar. card-mod: `--speaker-card-tabs-background` on `ha-card`. |
 | `accent` | `artwork` | `artwork` (colour from the cover) or `theme` (your theme's primary colour). |
 | `show_header` | auto | Speaker bar above the sections; on by default when the card has no player. |
 | `speaker_picker` | `true` | Speaker button in the player. `false` hides it; choose the speaker on another card of the same `sync_group`. |
