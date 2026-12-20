@@ -75,7 +75,6 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `link_button` | `true` | Link button in the player that opens "Play in more rooms". |
 | `favorites_spotify` | `false` | Add your Spotify playlists (read through the Sonos speaker) to Favorites. |
 | `favorites_sections` | — | Favorites sections to show, in this order: `Spotify playlists`, `Playlists` (Sonos), `Radio`, `Sonos favorites`, `My favorites`. Empty = all. |
-| `favorites_title` | automatic | Name of the Favorites tab and heading; automatic = the one section shown, else "Favorites". |
 | `favorites_hide` | — | List of favorite names to leave out. |
 | `default_artwork` | — | Image URL shown as the artwork when the selected speaker has no picture. |
 | `entities` | — | List of speakers (`media_player.x` or `{entity, name}`). When empty, speakers are found from `platforms`. |
@@ -94,7 +93,7 @@ All of them share the selected speaker because they're in the same (default) `sy
 | `favorites_browse` | `true` | `false` = only show your own favorites. |
 | `favorites_style` | `grid` | `grid` or `row` (one horizontal, swipeable row). |
 | `favorites_columns` | auto | Fixed number of grid columns. |
-| `favorites_title` | `Favorites` | Heading text, or `false` to hide it. |
+| `favorites_title` | automatic | Name of the Favorites tab and heading (automatic = the one section shown, else "Favorites"), or `false` to hide the heading. |
 | `tile_subtitles` | `true` | Subtitle line under tiles. |
 | `volumes_scope` | `group` | `group` (the selected group) or `all`. |
 | `max_height` | — | Max height in px for the sections; they scroll beyond it. |
