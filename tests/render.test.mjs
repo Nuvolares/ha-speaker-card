@@ -153,7 +153,7 @@ test("0.8.0: link button in the player opens the room chips", () => {
   assert.ok(!html.includes('data-key="link"'));
   c._link = true;
   html = c._html(c._cur);
-  assert.ok(html.includes('data-key="link"') && html.includes('class="chips panel"'));
+  assert.ok(html.includes('class="overlay glass" data-key="link"') && html.includes('class="chips panel"'));
   assert.ok(html.includes('data-action="member" data-leader="media_player.bath" data-id="media_player.kitchen"'));
   const off = card({ sections: ["player"], link_button: false }, "media_player.bath");
   assert.ok(!off._html(off._cur).includes('data-action="link"'));

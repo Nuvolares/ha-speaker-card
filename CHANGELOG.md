@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 — 2026-12-19
+
+- "Play in more rooms" no longer covers the player with a plain grey page: the artwork stays visible behind it, blurred and darkened.
+
 ## 0.8.0 — 2026-12-19
 
 - New link button in the player's button row (after repeat; lit while other rooms are joined): it opens "Play in more rooms" with the same room buttons as in Speakers (add or remove rooms, All, Ungroup). Turn it off with `link_button: false` (also a switch in the editor).

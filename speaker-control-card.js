@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -542,6 +542,10 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bord
 .spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--sc-track); border-top-color: var(--sc-accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .chips.panel { padding: 10px 16px 16px; }
+/* "Play in more rooms": the artwork stays visible behind it, blurred and darkened */
+.overlay.glass { background: rgba(0,0,0,.42); backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  --primary-text-color: #fff; --sc-muted: rgba(255,255,255,.8); --sc-soft: rgba(255,255,255,.16); --sc-line: rgba(255,255,255,.35);
+  color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.4); }
 .toast { position: absolute; left: 12px; right: 12px; bottom: 64px; z-index: 9; padding: 10px 14px; border-radius: 12px; font-size: .85rem;
   background: var(--primary-text-color); color: var(--sc-bg); box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .18s ease; }
 .toast.err { background: var(--error-color, #db4437); color: #fff; }
@@ -857,7 +861,7 @@ class SpeakerControlCard extends Base {
         ${this._speakerList(cur, true)}</div>`;
     }
     if (this._link && !this._picker && this._shows("player")) {
-      out += `<div class="overlay" data-key="link"><div class="shead"><span>Play in more rooms</span>
+      out += `<div class="overlay glass" data-key="link"><div class="shead"><span>Play in more rooms</span>
         <button class="ib sm" data-action="link" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
         ${this._chipsHtml(cur.group).replace('class="chips"', 'class="chips panel"')}</div>`;
     }
