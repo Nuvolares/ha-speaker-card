@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 — 2026-12-19
+
+- While the `default_artwork` picture stands in (the speaker has no artwork and is neither playing nor paused), the player hides its controls, progress and volume and shows just the picture, speaker and name.
+
 ## 0.7.0 — 2026-12-19
 
 - New player style **Artwork fills the card** (`player_style: full`): the artwork covers the whole card and the title, progress, controls and volume sit on top of it, with a shade so they stay readable.

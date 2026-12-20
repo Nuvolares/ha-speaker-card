@@ -134,3 +134,14 @@ test("0.7.0: tabs_background transparent marks the tab bar clear", () => {
   const d = card({ sections: ["favorites", "speakers"] });
   assert.ok(d._html(d._cur).includes('<nav class="tabs">'));
 });
+
+test("0.7.1: no controls while the default picture stands in for an idle speaker", () => {
+  const c = card({ sections: ["player"], player_style: "full", default_artwork: "/d.jpg" }, "media_player.bath");
+  const html = c._html(c._cur);
+  assert.ok(html.includes('src="/d.jpg"'));
+  assert.ok(!html.includes('data-action="playpause"') && !html.includes('data-action="vol"'));
+  const k = card({ sections: ["player"], player_style: "full", default_artwork: "/d.jpg" }, "media_player.kitchen");
+  assert.ok(k._html(k._cur).includes('data-action="playpause"'), "playing speaker keeps its controls");
+  const n = card({ sections: ["player"] }, "media_player.bath");
+  assert.ok(n._html(n._cur).includes('data-action="playpause"'), "without a default picture nothing changes");
+});

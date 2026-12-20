@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -994,6 +994,8 @@ class SpeakerControlCard extends Base {
         ? `<button class="ib sm" data-action="power" data-id="${id}" aria-label="Turn off"><ha-icon icon="mdi:power"></ha-icon></button>`
         : "";
     const art = this._cover(st);
+    // Nothing to control: the default picture stands in and the speaker is neither playing nor paused.
+    const resting = !this._art(st) && !!art && !["playing", "paused"].includes(st.state);
     const pic = full
       ? `<div class="fart">${art ? `<img src="${esc(art)}" alt="">` : `<ha-icon icon="${this._icon(id)}"></ha-icon>`}</div>`
       : this._artHtml(st, this._icon(id));
@@ -1004,7 +1006,7 @@ class SpeakerControlCard extends Base {
       <div class="meta"><div class="t ell">${esc(m.title)}</div>${m.sub ? `<div class="a ell">${esc(m.sub)}</div>` : ""}</div>`;
     if (st.state === "off" && supports(st, F.TURN_ON)) {
       h += `<button class="power" data-action="power" data-id="${id}"><ha-icon icon="mdi:power"></ha-icon>Turn on</button>`;
-    } else if (st.state !== "unavailable") {
+    } else if (st.state !== "unavailable" && !resting) {
       h += this._progHtml(st, true) + this._ctlHtml(cur, true) + this._mainVolHtml(cur) + this._sourceHtml(st);
     }
     return h + `</div>`;
