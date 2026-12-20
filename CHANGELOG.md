@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1 — 2026-12-19
+
+- The card settings pick the Favorites sections with numbered dropdowns (1st … 5th) instead of a drag list.
+- With two sections chosen the tab and heading are named after both (e.g. "Spotify & Radio"), with three or more "Music". "Favorites" (and the star) stays only when no sections are chosen or a favorites section is among them.
+
 ## 0.11.0 — 2026-12-19
 
 - The Edit button in Favorites (0.10.0) is gone again, and so is `favorites_hide_sections`. Instead, the card settings have **Favorites: sections to show, in this order** (`favorites_sections`): pick Spotify playlists, Sonos playlists, Radio stations, Sonos favorites or My favorites and drag them into order. Empty = all, as the speaker lists them.

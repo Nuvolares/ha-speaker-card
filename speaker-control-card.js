@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.11.0";
+const VERSION = "0.11.1";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -58,6 +58,7 @@ const FAV_SECTION_LABEL = {
   "Sonos favorites": "Sonos favorites",
   "My favorites": "My favorites",
 };
+const FAV_SECTION_SHORT = { "Spotify playlists": "Spotify", Playlists: "Sonos", Radio: "Radio", "Sonos favorites": "Sonos", "My favorites": "My favorites" };
 const PLATFORM_ICON = {
   sonos: "mdi:speaker",
   alexa_media: "mdi:amazon-alexa",
@@ -1188,13 +1189,17 @@ class SpeakerControlCard extends Base {
     const t = this._config.favorites_title;
     if (typeof t === "string" && t.trim()) return t.trim();
     const o = this._favOrder();
-    return o && o.length === 1 ? FAV_SECTION_LABEL[o[0]] || o[0] : SECTION_LABEL.favorites;
+    if (!o) return SECTION_LABEL.favorites;
+    if (o.length === 1) return FAV_SECTION_LABEL[o[0]] || o[0];
+    const short = [...new Set(o.map((x) => FAV_SECTION_SHORT[x] || x))];
+    return short.length === 1 ? short[0] : short.length === 2 ? `${short[0]} & ${short[1]}` : "Music";
   }
 
   _favIcon() {
     const o = this._favOrder();
     if (o && o.length && o.every((x) => /spotify/i.test(x))) return "mdi:spotify";
     if (o && o.length && o.every((x) => /radio/i.test(x))) return "mdi:radio";
+    if (o && !o.some((x) => /favorites/i.test(x))) return "mdi:music";
     return SECTION_ICON.favorites;
   }
 
@@ -1571,7 +1576,11 @@ const LABELS = {
   accent: "Accent colour",
   favorites_source: "Read favorites from (empty = your first Sonos speaker)",
   favorites_hide: "Hide these favorites (names)",
-  favorites_sections: "Favorites: sections to show, in this order (empty = all)",
+  fav_1: "1st",
+  fav_2: "2nd",
+  fav_3: "3rd",
+  fav_4: "4th",
+  fav_5: "5th",
   favorites_title: "Favorites: name of the tab and heading (empty = automatic)",
   favorites_spotify: "Show my Spotify playlists (through the Sonos speaker)",
   favorites_style: "Favorites style",
@@ -1583,6 +1592,8 @@ const LABELS = {
   link_button: "Link button in the player (play in more rooms)",
 };
 
+/** Editor-only fields: favorites_sections shown as numbered dropdowns (1st, 2nd, …). */
+const FAV_SLOTS = ["fav_1", "fav_2", "fav_3", "fav_4", "fav_5"];
 const opt = (pairs) => pairs.map(([value, label]) => ({ value, label }));
 
 const SCHEMA = [
@@ -1631,8 +1642,12 @@ const SCHEMA = [
   { name: "favorites_spotify", selector: { boolean: {} } },
   { name: "favorites_hide", selector: { text: { multiple: true } } },
   {
-    name: "favorites_sections",
-    selector: { select: { multiple: true, reorder: true, custom_value: true, options: opt(Object.entries(FAV_SECTION_LABEL)) } },
+    type: "expandable",
+    name: "",
+    flatten: true,
+    title: "Favorites: sections to show, in this order (all empty = show everything)",
+    expanded: true,
+    schema: FAV_SLOTS.map((k) => ({ name: k, selector: { select: { mode: "dropdown", options: opt([["", "—"], ...Object.entries(FAV_SECTION_LABEL)]) } } })),
   },
   { name: "favorites_title", selector: { text: {} } },
   {
@@ -1665,6 +1680,10 @@ class SpeakerControlCardEditor extends Base {
       this._form.computeLabel = (s) => LABELS[s.name] || s.name;
       this._form.addEventListener("value-changed", (e) => {
         const config = { ...e.detail.value };
+        const order = [...new Set(FAV_SLOTS.map((k) => config[k]).filter(Boolean))];
+        for (const k of FAV_SLOTS) delete config[k];
+        if (order.length) config.favorites_sections = order;
+        else delete config.favorites_sections;
         for (const k of Object.keys(config)) {
           const v = config[k];
           if (v === "" || v == null || (Array.isArray(v) && !v.length && k !== "favorites")) delete config[k];
@@ -1679,7 +1698,9 @@ class SpeakerControlCardEditor extends Base {
     }
     this._form.hass = this._hass;
     this._form.schema = SCHEMA;
-    this._form.data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, link_button: true, tabs_background: "solid", ...this._config };
+    const data = { layout: "tabs", player_style: "large", background: "artwork", accent: "artwork", sync_group: "default", speaker_picker: true, link_button: true, tabs_background: "solid", ...this._config };
+    (Array.isArray(this._config.favorites_sections) ? this._config.favorites_sections : []).slice(0, FAV_SLOTS.length).forEach((v, i) => (data[FAV_SLOTS[i]] = v));
+    this._form.data = data;
   }
 }
 

@@ -224,7 +224,8 @@ test("0.11.0: favorites_sections picks and orders the sections; tab and heading 
   c = mk({ favorites_sections: ["Spotify playlists", "Playlists"] });
   html = c._html(c._cur);
   assert.ok(html.indexOf("Gym") < html.indexOf("Country Mix") && !html.includes("CNN"));
-  assert.ok(html.includes("<span>Favorites</span>"), "two sections keep the generic name");
+  assert.ok(html.includes('icon="mdi:music"></ha-icon><span>Spotify &amp; Sonos</span>'), "two sections are named after both");
+  assert.ok(!html.includes(">Favorites<"));
   c = mk({ favorites_sections: ["Spotify playlists"] });
   html = c._html(c._cur);
   assert.ok(html.includes("Gym") && !html.includes("Country Mix"));
@@ -234,3 +235,4 @@ test("0.11.0: favorites_sections picks and orders the sections; tab and heading 
   html = c._html(c._cur);
   assert.ok(html.includes("<span>Music</span>") && html.includes("Gym"));
 });
+
