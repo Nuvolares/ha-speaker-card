@@ -8,7 +8,7 @@
  * It uses Home Assistant's media_player services and media_player/browse_media.
  */
 
-const VERSION = "0.11.1";
+const VERSION = "0.12.0";
 const CARD = "speaker-control-card";
 const BUS = `${CARD}:select`;
 
@@ -142,7 +142,7 @@ export function discoverPlayers(hass, config = {}) {
       .map((e) => e.entity_id);
   }
   let list = [...new Set(ids)]
-    .filter((id) => states[id] && !exclude.has(id))
+    .filter((id) => states[id] && !exclude.has(id) && (config.show_unavailable || states[id].state !== "unavailable"))
     .map((id) => ({ id, name: names[id] || states[id].attributes?.friendly_name || id, platform: reg[id]?.platform || "" }));
   if (!explicit.length) {
     if (config.dedupe !== false) list = dedupePlayers(list);
@@ -758,7 +758,7 @@ class SpeakerControlCard extends Base {
   _prepare() {
     this._players = discoverPlayers(this._hass, this._config);
     this._groups = buildGroups(this._players, this._hass.states);
-    this._watch = [...this._players.map((p) => p.id), this._config.favorites_source].filter(Boolean);
+    this._watch = [...discoverPlayers(this._hass, { ...this._config, show_unavailable: true, dedupe: false }).map((p) => p.id), this._config.favorites_source].filter(Boolean);
     this._cur = this._current();
     return this._cur;
   }

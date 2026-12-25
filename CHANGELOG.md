@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0 — 2026-12-25
+
+- Speakers that don't respond are no longer listed; they come back by themselves. `show_unavailable: true` shows them.
+
 ## 0.11.1 — 2026-12-19
 
 - The card settings pick the Favorites sections with numbered dropdowns (1st … 5th) instead of a drag list.
